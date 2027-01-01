@@ -1,0 +1,6 @@
+# personal music files stay on this computer
+bgm.*
+*.mp3
+*.m4a
+*.ogg
+*.wav

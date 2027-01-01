@@ -1,0 +1,832 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>2027, made of dots</title>
+<style>
+  :root {
+    --u: .5px;                 /* 1/1080 of the stage width, set by layout() */
+    --void: #04050a;
+    --panel: #090c17;
+    --ink: #cfd6ee;
+    --mute: #6a7396;
+    --faint: #39405c;
+    --dot: #ff6a3d;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; background: var(--void); color: var(--ink); overflow: hidden; }
+  body { position: fixed; inset: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
+
+  #ambient { position: fixed; inset: -12%; width: 124%; height: 124%; filter: blur(48px); opacity: .42; }
+  #stage { position: absolute; overflow: hidden; background: #020308; cursor: pointer; }
+  #led { position: absolute; left: 0; top: 0; display: block; }
+
+  #code {
+    position: absolute; left: 0; right: 0; bottom: 0; background: var(--panel);
+    font: 400 calc(28 * var(--u)) / calc(42 * var(--u)) "Cascadia Code", "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+    font-variant-ligatures: none; font-feature-settings: "calt" 0, "liga" 0;
+  }
+  #pulse {
+    position: absolute; left: 0; right: 0; bottom: 100%; height: calc(120 * var(--u));
+    background: linear-gradient(to top, rgba(255,106,61,.55), rgba(255,106,61,0)); opacity: 0; pointer-events: none;
+  }
+  #seek { position: absolute; left: 0; right: 0; top: calc(-12 * var(--u)); height: calc(28 * var(--u)); z-index: 2; }
+  #seek i { position: absolute; left: 0; top: calc(12 * var(--u)); height: calc(4 * var(--u)); width: 100%; background: #1a2036; }
+  #seek b { position: absolute; left: 0; top: calc(12 * var(--u)); height: calc(4 * var(--u)); width: 100%; background: var(--dot); transform-origin: 0 50%; transform: scaleX(0); }
+
+  #head {
+    position: absolute; left: 0; right: 0; top: calc(4 * var(--u)); height: calc(66 * var(--u));
+    padding: 0 calc(34 * var(--u)) 0 calc(30 * var(--u)); display: flex; align-items: center; gap: calc(16 * var(--u));
+    font-size: calc(24 * var(--u)); color: var(--mute); border-bottom: 1px solid #141930; white-space: nowrap;
+  }
+  #head .lamp { width: calc(14 * var(--u)); height: calc(14 * var(--u)); border-radius: 50%; background: var(--dot); }
+  #head .name { color: var(--ink); }
+  #head .lit { margin-left: auto; font-variant-numeric: tabular-nums; }
+  #head .lit em { font-style: normal; color: var(--dot); }
+
+  #view { position: absolute; left: 0; right: 0; top: calc(71 * var(--u)); bottom: 0; overflow: hidden;
+    -webkit-mask: linear-gradient(to bottom, transparent, #000 calc(34 * var(--u)), #000 calc(100% - 40 * var(--u)), transparent);
+            mask: linear-gradient(to bottom, transparent, #000 calc(34 * var(--u)), #000 calc(100% - 40 * var(--u)), transparent); }
+  #lines { position: absolute; left: 0; right: 0; top: calc(20 * var(--u)); will-change: transform; }
+  .ln { position: relative; height: calc(42 * var(--u)); display: flex; visibility: hidden; }
+  .ln.on { visibility: visible; }
+  .ln::before { content: ""; position: absolute; inset: 0; opacity: var(--h, 0);
+    background: linear-gradient(90deg, rgba(255,106,61,.34), rgba(255,106,61,.10) 70%, rgba(255,106,61,.02)); }
+  .ln .no { position: relative; flex: none; width: calc(82 * var(--u)); padding-right: calc(24 * var(--u)); text-align: right; color: var(--faint); }
+  .ln .tx { position: relative; display: block; overflow: hidden; white-space: pre; width: 0; }
+  .ln .hint { position: relative; margin-left: calc(22 * var(--u)); color: var(--dot); white-space: pre; opacity: 0; }
+  #caret { position: absolute; left: calc(82 * var(--u)); top: calc(5 * var(--u)); width: calc(4 * var(--u)); height: calc(32 * var(--u)); background: var(--dot); }
+
+  #intro { position: absolute; left: calc(100 * var(--u)); top: calc(20 * var(--u)); color: #7f8ab3; }
+  .c { color: #7f8ab3; } .s { color: #a7e3a1; } .k { color: #c39bff; } .n { color: #ffc46b; }
+  .f { color: #6fc8ff; } .p { color: #7d87ab; }
+
+  #ui { position: absolute; right: 10px; top: 10px; display: flex; gap: 6px; opacity: 0; transition: opacity .25s; z-index: 5; }
+  #ui.show, #ui:focus-within { opacity: 1; }
+  #ui button { height: 36px; min-width: 36px; padding: 0 9px; border: 1px solid rgba(255,255,255,.16); border-radius: 8px;
+    background: rgba(6,8,16,.72); color: #e8ecfa; font: 500 13px/1 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif; cursor: pointer; }
+  #ui button:hover { background: rgba(30,36,60,.85); }
+  #ui button:focus-visible { outline: 2px solid var(--dot); outline-offset: 2px; }
+  #toast { position: absolute; left: 50%; top: 14px; transform: translateX(-50%); max-width: 92%; padding: 9px 14px; border-radius: 8px;
+    background: rgba(6,8,16,.86); color: #e8ecfa; font: 500 13px/1.45 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 6; text-align: center; }
+  #toast.show { opacity: 1; }
+  #nogl { position: absolute; inset: 0; display: none; place-items: center; padding: 30px; text-align: center; font: 16px/1.6 "Malgun Gothic", sans-serif; }
+</style>
+</head>
+<body>
+<canvas id="ambient" width="18" height="20" aria-hidden="true"></canvas>
+
+<main id="stage">
+  <canvas id="led" role="img" aria-label="점으로 만든 2027 새해 카운트다운과 불꽃놀이"></canvas>
+  <section id="code" aria-label="화면을 만드는 코드">
+    <div id="pulse"></div>
+    <div id="seek"><i></i><b></b></div>
+    <div id="head"><span class="lamp"></span><span class="name">newyear-2027.js</span><span class="lit"><em>0</em> / 8,640 dots lit</span></div>
+    <div id="view"><div id="lines"></div><p id="intro">// 화면을 누르면 소리와 함께 시작합니다</p></div>
+  </section>
+  <div id="ui">
+    <button id="bPlay" type="button" aria-label="재생 또는 일시정지">일시정지</button>
+    <button id="bRestart" type="button" aria-label="처음부터 재생">처음부터</button>
+    <button id="bMute" type="button" aria-label="소리 켜기 또는 끄기">소리 끄기</button>
+    <button id="bSong" type="button" aria-label="배경음악 파일 선택">음악 선택</button>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="nogl">이 브라우저에서는 WebGL2를 사용할 수 없어 화면을 표시하지 못합니다. 최신 Chrome 또는 Edge에서 열어 주세요.</div>
+</main>
+<input id="file" type="file" accept="audio/*" hidden>
+
+<!-- ─────────────────────────────────────────────────────────────────────────
+     THE SHOW.
+     This exact text is what the code panel types out AND what gets executed.
+     "//@ a b" marks when a block is typed (seconds); it is not displayed.
+     A block runs once it has been fully typed. wait() moves the clock.
+     ───────────────────────────────────────────────────────────────────────── -->
+<script type="text/plain" id="show">
+//@ 0.1 1.2
+// 1. It all starts with one dot
+const dot = led.dot(45, 48, "#ff6a3d");
+wait(1.8);
+
+//@ 1.6 2.9
+// 2. One dot becomes 8,640
+led.spread(dot, 90 * 96);
+wait(3);
+
+//@ 3.5 5.9
+// 3. Ten seconds to 2027
+for (let n = 10; n > 0; n--) {
+  dots.fly(digits(n), hue(n * 36));
+  led.ring(n / 10);
+  village.wake(n);
+  beep(n);
+  wait(1);
+}
+
+//@ 11.4 14.4
+// 4. Midnight
+dots.explode();
+wait(1.1);
+dots.fly(digits(2027), rainbow);
+
+//@ 16.4 19
+// 5. Any dot can be a firework
+const firework = (x, y, color) => {
+  rocket(x, y, color);
+  for (let i = 0; i < 180; i++) {
+    const z = 1 - i / 90;
+    const r = 38 * Math.sqrt(1 - z * z);
+    const a = i * 2.39996;
+    spark(r * Math.cos(a), r * Math.sin(a));
+  }
+};
+for (let k = 0; k < 8; k++) {
+  firework(rnd(12, 78), rnd(12, 23), pick(colors));
+  wait(0.6);
+}
+
+//@ 21.4 24
+// 6. Say it in dots
+dots.fly(text("HAPPY", "NEW YEAR"), gold);
+wait(1.2);
+led.type("WISHING YOU A", "BRILLIANT 2027");
+for (const x of [12, 78, 30, 62]) {
+  firework(x, 12, pick(colors));
+  wait(1.4);
+}
+
+//@ 29 31
+// 7. And it all returns to one dot
+led.collapse(dot);
+wait(3);
+show.repeat();
+</script>
+
+<script>
+'use strict';
+/* ═════════════════════════════ settings ═════════════════════════════ */
+const BGM_FILES  = ['bgm.mp3', 'bgm.m4a', 'bgm.ogg', 'bgm.wav'];  // put your own song next to this file
+const BGM_START  = 0;      // second of the song to start from
+const BGM_VOLUME = 0.7;
+
+/* ═════════════════════════════ basics ═══════════════════════════════ */
+const COLS = 90, ROWS = 96, N = COLS * ROWS, FUSE = 0.6;
+const $ = id => document.getElementById(id);
+const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+const mix = (a, b, p) => a + (b - a) * p;
+const smooth = (a, b, x) => { const p = clamp((x - a) / (b - a)); return p * p * (3 - 2 * p); };
+const TAU = Math.PI * 2;
+function prng(seed) {
+  return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+}
+const lin = v => v <= .04045 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4);
+const hex = h => [1, 3, 5].map(i => lin(parseInt(h.slice(i, i + 2), 16) / 255));
+function hsl(h, s, l) {
+  const a = s * Math.min(l, 1 - l), f = n => { const k = (n + h / 30) % 12; return lin(l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1))); };
+  return [f(0), f(8), f(4)];
+}
+
+/* ═════════════════════════════ shapes made of cells ═════════════════ */
+const SS = 8;
+const pen = document.createElement('canvas'); pen.width = COLS * SS; pen.height = ROWS * SS;
+const pc = pen.getContext('2d', { willReadFrequently: true });
+
+const GLYPH = {
+  0: 'M0 .32C0 -.1 1 -.1 1 .32L1 .68C1 1.1 0 1.1 0 .68Z',
+  1: 'M.14 .22L.6 0L.6 1',
+  2: 'M.02 .28C.02 -.1 1 -.1 1 .28C1 .52 .3 .7 0 1L1 1',
+  3: 'M.04 .2C.12 -.08 .96 -.08 .96 .24C.96 .42 .7 .47 .4 .47C.75 .47 1 .54 1 .74C1 1.09 .1 1.09 0 .8',
+  4: 'M.76 1L.76 0L0 .7L1 .7',
+  5: 'M.92 0L.14 0L.06 .44C.25 .3 1 .28 1 .66C1 1.1 .12 1.1 0 .82',
+  6: 'M.82 .03C.4 .06 0 .36 0 .69C0 1.1 1 1.1 1 .69C1 .3 0 .3 0 .69',
+  7: 'M0 0L1 0L.36 1',
+  8: 'M.5 .47C-.08 .47 -.08 0 .5 0C1.08 0 1.08 .47 .5 .47C-.17 .47 -.17 1 .5 1C1.17 1 1.17 .47 .5 .47Z',
+  9: 'M.18 .97C.6 .94 1 .64 1 .31C1 -.1 0 -.1 0 .31C0 .7 1 .7 1 .31',
+  H: 'M0 0L0 1M1 0L1 1M0 .5L1 .5', A: 'M0 1L.5 0L1 1M.2 .68L.8 .68',
+  P: 'M0 1L0 0L.5 0C1.17 0 1.17 .56 .5 .56L0 .56', Y: 'M0 0L.5 .5L1 0M.5 .5L.5 1',
+  N: 'M0 1L0 0L1 1L1 0', E: 'M1 0L0 0L0 1L1 1M0 .5L.86 .5',
+  W: 'M0 0L.25 1L.5 .25L.75 1L1 0', R: 'M0 1L0 0L.5 0C1.17 0 1.17 .56 .5 .56L0 .56M.5 .56L1 1',
+};
+function drawGlyph(ch, x, y, w, h, th) {
+  const m = new DOMMatrix([(w - th) * SS, 0, 0, (h - th) * SS, (x + th / 2) * SS, (y + th / 2) * SS]);
+  const path = new Path2D(); path.addPath(new Path2D(GLYPH[ch].replace(/([MLCZ])/g, ' $1 ')), m);
+  pc.lineWidth = th * SS; pc.stroke(path);
+}
+/* rasterise whatever `draw` strokes into LED cells, keeping soft edges */
+function rasterise(draw) {
+  pc.clearRect(0, 0, pen.width, pen.height);
+  pc.strokeStyle = '#fff'; pc.lineJoin = 'round'; pc.lineCap = 'round';
+  draw();
+  const px = pc.getImageData(0, 0, pen.width, pen.height).data, cov = new Float32Array(N);
+  for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+    let s = 0;
+    for (let j = 0; j < SS; j++) { let o = ((r * SS + j) * pen.width + c * SS) * 4 + 3; for (let i = 0; i < SS; i++, o += 4) s += px[o]; }
+    cov[r * COLS + c] = s / (255 * SS * SS);
+  }
+  return shapeFrom(cov);
+}
+function shapeFrom(cov) {
+  const cells = []; let x0 = 99, x1 = 0, y0 = 99, y1 = 0;
+  for (let i = 0; i < N; i++) if (cov[i] > .3) {
+    const c = i % COLS, r = i / COLS | 0;
+    x0 = Math.min(x0, c); x1 = Math.max(x1, c); y0 = Math.min(y0, r); y1 = Math.max(y1, r);
+    const full = (cov[i - 1] || 0) > .6 && (cov[i + 1] || 0) > .6 && (cov[i - COLS] || 0) > .6 && (cov[i + COLS] || 0) > .6;
+    cells.push({ i, c, r, b: Math.min(1, .25 + cov[i] * .85), e: full ? 0 : 1 });
+  }
+  for (const k of cells) { k.u = (k.c - x0) / Math.max(1, x1 - x0); k.v = (k.r - y0) / Math.max(1, y1 - y0); }
+  /* soft halo around the shape: keeps the sky behind text quiet */
+  let m = Float32Array.from(cov, v => v > .3 ? 1 : 0);
+  for (let pass = 0; pass < 2; pass++) for (const step of [1, COLS]) {
+    const o = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let s = 0; for (let k = -3; k <= 3; k++) { const j = i + k * step; if (j >= 0 && j < N && (step > 1 || (j / COLS | 0) === (i / COLS | 0))) s += m[j]; } o[i] = s / 7; }
+    m = o;
+  }
+  for (let i = 0; i < N; i++) m[i] = clamp(m[i] * 2.6);
+  return { cells, mask: m, n: cells.length, rgb: new Float32Array(cells.length * 3) };
+}
+function digitShape(n) {
+  const s = String(n), L = s.length;
+  const h = L === 1 ? 41 : L === 2 ? 32 : 28, w = L === 1 ? 27 : L === 2 ? 20 : 18.6, gap = L === 2 ? 1 : 3, th = L === 1 ? 7.4 : L === 2 ? 6 : 5.4;
+  const total = L * w + (L - 1) * gap, y = (L === 4 ? 43.5 : 34.5) - h / 2;
+  return rasterise(() => { [...s].forEach((ch, k) => drawGlyph(ch, 45 - total / 2 + k * (w + gap) + (L === 2 && ch === '1' ? 2 : 0), y, w, h, th)); });
+}
+function textShape(...rows) {
+  const spec = [{ y: 6, h: 18, w: 14, gap: 3, th: 3.1, sp: 6 }, { y: 28, h: 14, w: 9, gap: 2, th: 2.25, sp: 2.4 }];
+  return rasterise(() => rows.forEach((row, q) => {
+    const S = spec[q], wide = ch => ch === ' ' ? S.sp : ch === 'W' ? S.w * 1.42 : S.w;
+    const total = [...row].reduce((a, ch) => a + wide(ch) + S.gap, -S.gap);
+    let x = 45 - total / 2;
+    for (const ch of row) { if (ch !== ' ') drawGlyph(ch, x, S.y, wide(ch), S.h, S.th); x += wide(ch) + S.gap; }
+  }));
+}
+/* classic 5x7 LED alphabet for the small lines */
+const F57 = {
+  A: '01110 10001 10001 11111 10001 10001 10001', B: '11110 10001 10001 11110 10001 10001 11110', G: '01110 10001 10000 10111 10001 10001 01110',
+  H: '10001 10001 10001 11111 10001 10001 10001', I: '111 010 010 010 010 010 111', L: '10000 10000 10000 10000 10000 10000 11111',
+  N: '10001 11001 11001 10101 10011 10011 10001', O: '01110 10001 10001 10001 10001 10001 01110', P: '11110 10001 10001 11110 10000 10000 10000',
+  R: '11110 10001 10001 11110 10100 10010 10001', S: '01111 10000 10000 01110 00001 00001 11110', T: '11111 00100 00100 00100 00100 00100 00100',
+  U: '10001 10001 10001 10001 10001 10001 01110', W: '10001 10001 10001 10101 10101 11011 10001', Y: '10001 10001 01010 00100 00100 00100 00100',
+  0: '01110 10001 10001 10001 10001 10001 01110', 2: '01110 10001 00001 00110 01000 10000 11111', 7: '11111 00001 00010 00100 01000 01000 01000', ' ': '000 000 000 000 000 000 000',
+};
+function smallText(row, y) {
+  const g = [...row].map(ch => F57[ch].split(' ')), total = g.reduce((a, q) => a + q[0].length + 1, -1);
+  let x = Math.round(45 - total / 2); const chars = [];
+  for (const q of g) { const cells = []; q.forEach((bits, j) => [...bits].forEach((b, k) => { if (b === '1') cells.push((y + j) * COLS + x + k); })); chars.push({ x, y, w: q[0].length, cells }); x += q[0].length + 1; }
+  return chars;
+}
+
+/* ═════════════════════════════ paints ═══════════════════════════════ */
+function shine(u, v, t, every) { const s = ((t / every) % 1) * 2.2 - .5, d = (u + v * .28 - s) / .09; return Math.exp(-d * d); }
+const hue = h => { const a = hsl(h % 360, 1, .60), b = hsl((h + 46) % 360, 1, .56); return { avg: a, at(o, k, t) {
+  const g = k.e ? 1.1 : .56, w = k.e ? .08 : 0; for (let q = 0; q < 3; q++) o[q] = mix(a[q], b[q], k.v) * g + w; } }; };
+const RB = Array.from({ length: 360 }, (_, h) => hsl(h, 1, .60));
+const rainbow = { avg: [.7, .45, .7], at(o, k, t) {
+  const c = RB[((k.u * 300 + k.v * 40 - t * 38) % 360 + 360) % 360 | 0], g = k.e ? 1.12 : .56, s = shine(k.u, k.v, t, 2.6) * .55 + (k.e ? .07 : 0);
+  for (let q = 0; q < 3; q++) o[q] = c[q] * g + s; } };
+const G0 = hex('#ffdf7a'), G1 = hex('#ffa41f'), G2 = hex('#ff4f2b');
+const gold = { avg: [1, .55, .15], at(o, k, t) {
+  const v = (k.r - 6) / 36, s = shine(k.u, k.v, t, 2.4) * .5; for (let q = 0; q < 3; q++) o[q] = (v < .5 ? mix(G0[q], G1[q], v * 2) : mix(G1[q], G2[q], v * 2 - 1)) * (k.e ? 1.15 : .66) + s; } };
+const colors = [
+  { a: hex('#ff5a3c'), b: hex('#ffd36b'), life: 1.9, g: 7 }, { a: hex('#35d8ff'), b: hex('#5a6cff'), life: 1.9, g: 6 },
+  { a: hex('#ffc24a'), b: hex('#ff8a2a'), life: 2.7, g: 9 }, { a: hex('#ff4fa3'), b: hex('#a45bff'), life: 1.9, g: 6 },
+  { a: hex('#74ffb4'), b: hex('#27c9c0'), life: 1.9, g: 6 }, { a: hex('#b48cff'), b: hex('#ffd9f4'), life: 2.1, g: 7 },
+];
+
+/* ═════════════════════════════ run the show once, record a score ═════ */
+const LINES = [], score = { ev: [], dot: null, flights: [], bursts: [], beeps: [], rings: [], wakes: [], types: [], end: 34 };
+(function readSource() {
+  let sec = null;
+  for (const raw of $('show').textContent.replace(/^\n|\n\s*$/g, '').split('\n')) {
+    const d = raw.match(/^\/\/@ ([\d.]+) ([\d.]+)/);
+    if (d) { sec = { a: +d[1], b: +d[2], lines: [], w: 0 }; continue; }
+    const l = { src: raw.trimEnd(), sec, runs: [], n: LINES.length }; LINES.push(l); sec.lines.push(l);
+  }
+  for (const s of new Set(LINES.map(l => l.sec))) {
+    const cost = l => l.src.trim() ? l.src.trim().length + 5 : 0, all = s.lines.reduce((a, l) => a + cost(l), 0);
+    let acc = 0;
+    for (const l of s.lines) { l.ts = mix(s.a, s.b, acc / all); acc += cost(l); l.te = mix(s.a, s.b, acc / all); if (!l.src.trim()) l.ts = l.te; }
+  }
+})();
+
+(function perform() {
+  let now = 0, rocketNow = null, lastPick = -1;
+  const R = prng(2027), put = (k, o = {}) => { const e = { k, t: now, ...o }; score.ev.push(e); return e; };
+  const at = (k, hint) => {
+    const l = LINES[k]; now = Math.max(now, l.sec.b);
+    const last = l.runs[l.runs.length - 1];
+    if (last && last.t === now) last.hint = hint; else l.runs.push({ t: now, hint });
+  };
+  const api = {
+    wait: s => { now += s; },
+    led: {
+      dot: (x, y, c) => score.dot = put('dot', { x, y, c: hex(c) }),
+      spread: () => put('spread'), ring: f => put('ring', { f }), type: (...rows) => put('type', { rows }), collapse: () => put('collapse'),
+    },
+    dots: { fly: (shape, paint) => put('fly', { shape, paint }), explode: () => put('explode') },
+    village: { wake: n => put('wake', { n }) },
+    digits: digitShape, text: textShape, hue, rainbow, gold, colors,
+    beep: n => put('beep', { n }),
+    rocket: (x, y, color) => { rocketNow = put('burst', { x, y, color, vx: [], vy: [], boom: now + FUSE, sway: R() * TAU }); },
+    spark: (vx, vy) => { const j = 1 + (R() - .5) * .16; rocketNow.vx.push(vx * j + (R() - .5) * 2); rocketNow.vy.push(vy * j + (R() - .5) * 2); },
+    rnd: (a, b) => a + (b - a) * R(),
+    pick: list => { let i; do i = R() * list.length | 0; while (i === lastPick); lastPick = i; return list[i]; },
+    show: { repeat: () => { score.end = now; } },
+  };
+  /* trace every statement so the panel can light up the line that is really running */
+  const code = LINES.map((l, k) => {
+    const s = l.src.trim(), loop = s.match(/^for \((?:let|const) (\w+)/);
+    if (!s || s.startsWith('//') || s.startsWith('}')) return l.src;
+    return loop ? `${l.src} __at(${k}, "${loop[1]} = " + ${loop[1]});` : `__at(${k}); ${l.src}`;
+  }).join('\n');
+  new Function('__at', ...Object.keys(api), code)(at, ...Object.values(api));
+})();
+const T = score.end;
+const first = k => score.ev.find(e => e.k === k), all = k => score.ev.filter(e => e.k === k);
+const tSpread = first('spread').t, tBoom = first('explode').t, tCollapse = first('collapse').t, tType = first('type').t;
+const BURSTS = all('burst'), RINGS = all('ring'), WAKES = all('wake');
+const DX = score.dot.x + .5, DY = score.dot.y + .5;
+
+/* dots fly: pair up every dot of one shape with a dot of the next */
+const FLIGHTS = [];
+const BLAST = { t: tBoom };
+(function planFlights() {
+  const R = prng(77), flies = score.ev.filter(e => e.k === 'fly');
+  flies.forEach((e, q) => {
+    const prev = q ? FLIGHTS[q - 1] : null, gapT = prev ? e.t - prev.ev.t : 9, fromBlast = prev && prev.ev.t < tBoom && e.t > tBoom;
+    const fast = !fromBlast && gapT < 1.5, first = !prev;
+    const to = e.shape.cells, from = first ? [{ c: score.dot.x, r: score.dot.y }] : prev.ev.shape.cells;
+    const M = Math.max(to.length, fromBlast ? 0 : from.length);
+    const key = (s, k) => s.c + s.r * .4 + k * (fast ? 16 : 26);
+    const order = list => list.map((s, i) => [key(s, R()), i]).sort((a, b) => a[0] - b[0]).map(z => z[1]);
+    const oa = order(from), ob = order(to);
+    const f = { ev: e, prev, fromBlast, first, M, a: new Uint16Array(M), b: new Uint16Array(M), d: new Float32Array(M), l: new Float32Array(M), bend: new Float32Array(M), z: new Float32Array(M),
+      t0: e.t - (fast && !first ? .13 : 0), wa: from.length / M, wb: to.length / M };
+    for (let i = 0; i < M; i++) {
+      f.a[i] = oa[Math.floor(i * oa.length / M)]; f.b[i] = ob[Math.floor(i * ob.length / M)];
+      const u = to[f.b[i]].u;
+      f.d[i] = fast ? R() * .13 : first ? R() * .18 : fromBlast ? u * .35 + R() * .15 : u * .45 + R() * .2;
+      f.l[i] = fast ? .36 + R() * .1 : first ? .42 + R() * .12 : .75 + R() * .25;
+      f.bend[i] = (R() - .5) * (fast ? 16 : 30); f.z[i] = Math.pow(R(), 3);
+    }
+    f.done = f.t0 + Math.max(...f.d.map((d, i) => d + f.l[i]));
+    if (fromBlast) {
+      const src = prev.ev.shape.cells; Object.assign(BLAST, { n: M, x: [], y: [], vx: [], vy: [], vz: [], h: [] });
+      for (let i = 0; i < M; i++) {
+        const s = src[R() * src.length | 0], z = R() * 2 - 1, a = R() * TAU, v = 34 + 74 * Math.sqrt(R()), h = Math.sqrt(1 - z * z);
+        BLAST.x.push(s.c + .5); BLAST.y.push(s.r + .5); BLAST.vx.push(Math.cos(a) * h * v); BLAST.vy.push(Math.sin(a) * h * v - 6); BLAST.vz.push(z * v); BLAST.h.push((a / TAU * 360 + R() * 40) % 360 | 0);
+      }
+    }
+    FLIGHTS.push(f);
+  });
+})();
+/* two extra shells at midnight */
+const MIDNIGHT = [{ n: 260, v: 74, c: colors[2] }, { n: 170, v: 40, c: colors[3] }].map((s, q) => {
+  const R = prng(5 + q), vx = [], vy = [];
+  for (let i = 0; i < s.n; i++) { const z = 1 - 2 * (i + .5) / s.n, r = Math.sqrt(1 - z * z) * s.v * (.9 + R() * .2), a = i * 2.39996; vx.push(r * Math.cos(a)); vy.push(r * Math.sin(a)); }
+  return { k: 'burst', t: tBoom, boom: tBoom, x: 45, y: 34.5, color: { ...s.c, life: 2.3 }, vx, vy, sway: 0, big: 1 };
+});
+const SHELLS = [...MIDNIGHT, ...BURSTS];
+const TYPED = first('type').rows.map((row, q) => smallText(row, 46 + q * 9));
+const PROMPT = smallText('TAP TO START', 64);
+
+/* ═════════════════════════════ the world: sky, hills, village, snow ═ */
+const WAKE_ORDER = [4, 8, 1, 6, 3, 9, 0, 7, 2, 5];
+const SKY = 0, HILL = 1, WALL = 2, ROOF = 3, WIN = 4, SNOW = 5, TREE = 6;
+const mat = new Uint8Array(N), home = new Int8Array(N).fill(-1), base = new Float32Array(N * 3), alb = new Float32Array(N), jit = new Float32Array(N), dist = new Float32Array(N), pool = new Float32Array(N), poolOf = new Int8Array(N).fill(-1);
+const STARS = [], FLAKES = [], CHIMNEYS = [];
+(function buildWorld() {
+  const R = prng(11), stops = [[0, '#030a30'], [.42, '#0c1158'], [.68, '#35176e'], [.86, '#7a2a70'], [1, '#b84d62']].map(([p, c]) => [p, hex(c)]);
+  const set = (c, r, m, col, a = 0, h = -1) => { if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return; const i = r * COLS + c; mat[i] = m; alb[i] = a; home[i] = h; base.set(col, i * 3); };
+  const ground = c => 80 + 1.5 * Math.sin(c * .07 + 1) + .7 * Math.sin(c * .19);
+  for (let i = 0; i < N; i++) {
+    const c = i % COLS, r = i / COLS | 0; jit[i] = .88 + R() * .24; dist[i] = Math.hypot(c + .5 - DX, r + .5 - DY);
+    const p = clamp(r / 72); let k = 0; while (k < stops.length - 2 && p > stops[k + 1][0]) k++;
+    const q = clamp((p - stops[k][0]) / (stops[k + 1][0] - stops[k][0])); set(c, r, SKY, [0, 1, 2].map(z => mix(stops[k][1][z], stops[k + 1][1][z], q) * .62));
+  }
+  for (let c = 0; c < COLS; c++) {
+    const h1 = 67 - 7 * Math.exp(-(((c - 64) / 19) ** 2)) - 3 * Math.exp(-(((c - 12) / 15) ** 2)) + .6 * Math.sin(c * .35), h2 = 72 - 4 * Math.exp(-(((c - 30) / 16) ** 2)) + .5 * Math.sin(c * .3);
+    for (let r = Math.round(h1); r < ROWS; r++) { const d = r - h1; set(c, r, HILL, d < 1.5 ? hex('#4a3f80') : hex('#271f57'), d < 1.5 ? .5 : .2); }
+    for (let r = Math.round(h2); r < ROWS; r++) { const d = r - h2; set(c, r, HILL, d < 1.5 ? hex('#3b3576') : hex('#1b1846'), d < 1.5 ? .5 : .18); }
+  }
+  const pine = (x, h) => { const b = Math.round(ground(x)); for (let j = 0; j < h; j++) { const w = Math.round(j * .2 + (j % 5) * .42), cap = j < 2 || (j % 5 === 4 && j < 10); for (let k = -w; k <= w; k++) set(x + k, b - h + j, TREE, cap && k < 1 ? hex('#8297dc') : hex(k < 1 ? '#1f6a70' : '#14485a'), cap ? .7 : .3); } };
+  [[9, 14], [27, 15], [54, 14], [72, 15], [88, 13]].forEach(p => pine(...p));
+  const W = [7, 8, 6, 8, 7, 9, 6, 8, 7, 7], H = [5, 6, 5, 7, 5, 9, 5, 7, 6, 5], tint = ['#3b2f6b', '#27407a', '#57305f', '#2c3573', '#4a3468'];
+  let x = 1;
+  W.forEach((w, n) => {
+    const b = Math.round(ground(x + w / 2)) + 1, top = b - H[n], rh = Math.ceil(w / 2) + 1, mid = x + (w - 1) / 2;
+    for (let r = top; r <= b; r++) for (let c = x; c < x + w; c++) set(c, r, WALL, hex(tint[n % 5]), .35);
+    if (n % 3 === 1) CHIMNEYS.push({ x: x + w - 1.5, y: top - rh - .5, t: WAKES.find(e => WAKE_ORDER[10 - e.n] === n).t + .6 });
+    if (n % 3 === 1) for (let j = 0; j < 3; j++) set(x + w - 2, top - rh + j, WALL, hex('#2b2148'), .3);
+    for (let j = 0; j < rh; j++) { const half = (w / 2 + .9) * (1 - j / rh); for (let c = Math.ceil(mid - half); c <= Math.floor(mid + half); c++) set(c, top - 1 - j, ROOF, c < mid ? hex('#a9b8ee') : hex('#7485cc'), c < mid ? 1 : .8); }
+    const win = w >= 8 ? [[1, 2], [w - 3, 2]] : w === 7 ? [[1, 2], [4, 2]] : [[2, 2]];
+    for (const [dx, ww] of win) for (let j = 0; j < 2; j++) for (let k = 0; k < ww; k++) set(x + dx + k, top + 1 + j, WIN, [.006, .008, .02], .1, n);
+    if (H[n] === 9) for (let j = 0; j < 2; j++) for (let k = 0; k < 2; k++) { set(x + 1 + k, top + 5 + j, WIN, [.006, .008, .02], .1, n); set(x + w - 3 + k, top + 5 + j, WIN, [.006, .008, .02], .1, n); }
+    for (let r = b + 1; r < b + 8; r++) for (let c = x - 2; c < x + w + 2; c++) if (c >= 0 && c < COLS && r < ROWS) { const g = Math.exp(-(r - b) / 2.6) * Math.exp(-(((c - mid) / (w * .55)) ** 2)), i = r * COLS + c; if (g > pool[i]) { pool[i] = g; poolOf[i] = n; } }
+    x += w + 2;
+  });
+  for (let c = 0; c < COLS; c++) {
+    const g = ground(c) + 2, f = 87 + 2.2 * Math.sin(c * .055 + 2.4);
+    for (let r = Math.round(g); r < ROWS; r++) { const front = r >= f, d = front ? r - f : r - g, s = front ? .95 - d * .05 : .72 - d * .045; set(c, r, SNOW, hex(front ? '#6f7fc4' : '#5566ab').map(v => v * clamp(s, .3, 1) * .44), front ? .95 : .75); }
+  }
+  for (let k = 0; k < 120; k++) { const c = R() * COLS | 0, r = R() * 64 | 0, i = r * COLS + c; if (mat[i] === SKY) STARS.push({ i, b: .12 + Math.pow(R(), 4) * 1.5, s: .8 + R() * 2.6, p: R() * TAU, w: R() }); }
+  for (let k = 0; k < 64; k++) FLAKES.push({ x: R() * 100, y: R() * 110, v: 4 + R() * 7, s: .5 + R(), p: R() * TAU, b: .14 + R() * .34 });
+})();
+const RING = []; for (let i = 0; i < N; i++) { const c = i % COLS + .5 - 45, r = (i / COLS | 0) + .5 - 34.5, d = Math.hypot(c, r), w = clamp(1.25 - Math.abs(d - 29.5)); if (w > 0.05) RING.push({ i, w, a: ((Math.atan2(c, -r) / TAU) + 1) % 1 }); }
+
+/* ═════════════════════════════ one frame, as a pure function of time ═ */
+const G = new Float32Array(N * 4), S = new Float32Array(N * 3), colLight = new Float32Array(COLS * 3);
+const PMAX = 16000, P = new Float32Array(PMAX * 7); let pn = 0;
+const pt = (x, y, size, soft, r, g, b) => { if (pn < PMAX) { const o = pn++ * 7; P[o] = x; P[o + 1] = y; P[o + 2] = size; P[o + 3] = soft; P[o + 4] = r; P[o + 5] = g; P[o + 6] = b; } };
+function splat(B, st, x, y, r, g, b) {
+  x -= .5; y -= .5; const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+  for (let j = 0; j < 2; j++) { const yy = y0 + j; if (yy < 0 || yy >= ROWS) continue; const wy = j ? fy : 1 - fy;
+    for (let k = 0; k < 2; k++) { const xx = x0 + k; if (xx < 0 || xx >= COLS) continue; const w = wy * (k ? fx : 1 - fx), o = (yy * COLS + xx) * st; B[o] += r * w; B[o + 1] += g * w; B[o + 2] += b * w; } }
+}
+function flake(x, y, b) { x -= .5; y -= .5; const x0 = Math.floor(x), y0 = Math.floor(y), fx = smooth(.3, .7, x - x0), fy = smooth(.3, .7, y - y0);
+  for (let j = 0; j < 2; j++) for (let k = 0; k < 2; k++) { const xx = x0 + k, yy = y0 + j, w = (k ? fx : 1 - fx) * (j ? fy : 1 - fy) * b; if (w > .002 && xx >= 0 && yy >= 0 && xx < COLS && yy < ROWS) { const o = (yy * COLS + xx) * 4; G[o] += w; G[o + 1] += w; G[o + 2] += w * 1.15; } } }
+const put = (i, r, g, b) => { const o = i * 4; if (r > G[o]) G[o] = r; if (g > G[o + 1]) G[o + 1] = g; if (b > G[o + 2]) G[o + 2] = b; };
+const add = (i, r, g, b) => { const o = i * 4; G[o] += r; G[o + 1] += g; G[o + 2] += b; };
+const tmp = [0, 0, 0];
+function paintShape(ev, t) { const { cells, rgb } = ev.shape; for (let i = 0; i < cells.length; i++) { const k = cells[i]; ev.paint.at(tmp, k, t); const s = k.b * (.86 + .14 * Math.sin(t * 5 + i * 2.4)); rgb[i * 3] = tmp[0] * s; rgb[i * 3 + 1] = tmp[1] * s; rgb[i * 3 + 2] = tmp[2] * s; } }
+function blastPos(i, t, o) { const a = Math.max(0, t - BLAST.t), e = (1 - Math.exp(-2.3 * a)) / 2.3; o[0] = BLAST.x[i] + BLAST.vx[i] * e; o[1] = BLAST.y[i] + BLAST.vy[i] * e + 5 * a * a; o[2] = BLAST.vz[i] * e; }
+const bp = [0, 0, 0];
+
+function frame(t, attract) {
+  G.fill(0); S.fill(0); colLight.fill(0); pn = 0;
+  const D = score.dot, dc = D.c;
+
+  /* how much of the panel has been woken up */
+  let R = -99, soft = 9, rim = 0;
+  if (!attract && t >= tSpread) { const p = clamp((t - tSpread) / 1.9); R = 80 * Math.pow(p, 1.5); rim = (1 - p) * .7; if (p >= 1) R = 999; }
+  if (t >= tCollapse) { const p = clamp((t - tCollapse) / 1.6); R = p >= 1 ? -99 : 76 * (1 - Math.pow(p, 2.1)); soft = 5; rim = p < 1 ? .3 + p * .8 : 0; }
+  const lively = R > -50;
+
+  /* lights that colour the snow, roofs and sky */
+  const lights = [];
+  for (const b of SHELLS) { const a = t - b.boom; if (a > 0 && a < 2.4) lights.push({ x: b.x, y: b.y, c: b.color.a, i: (b.big ? 2.6 : 1.5) * Math.exp(-a * 2.3) * smooth(0, .05, a), r: b.big ? 34 : 19 }); }
+  const flash = t >= tBoom ? 3 * Math.exp(-(t - tBoom) * 5) : 0;
+  if (flash > .01) lights.push({ x: 45, y: 34, c: [1, .86, .66], i: flash, r: 60 });
+
+  /* which shape are the dots in? */
+  let F = null; for (const f of FLIGHTS) if (t >= f.t0) F = f;
+  let formed = 0;
+  if (F && t < tCollapse + 1.7) {
+    formed = clamp((t - F.t0) / (F.done - F.t0)); const blown = t >= tBoom && !F.fromBlast && F.ev.t < tBoom; if (blown) formed = 0;
+    lights.push({ x: 45, y: 40, c: F.ev.paint.avg, i: .2 * (blown ? 0 : .35 + .65 * formed), r: 1 });
+  }
+  const mask = F && formed > 0 ? F.ev.shape.mask : null;
+
+  if (lively) {
+    for (const L of lights) for (let c = 0; c < COLS; c++) { const d = (c - L.x) / 30, f = L.i / (1 + d * d); colLight[c * 3] += L.c[0] * f; colLight[c * 3 + 1] += L.c[1] * f; colLight[c * 3 + 2] += L.c[2] * f; }
+
+    const spark = (x, y, size, r, g, b) => { if (x < 0 || y < 0 || x >= COLS || y >= ROWS) return; const i = (y | 0) * COLS + (x | 0); if (mat[i] !== SKY) return; const k = 1 - .94 * (mask ? mask[i] * formed : 0); if (k > .06) pt(x, y, size, 0, r * k, g * k, b * k); };
+    /* fireworks: closed-form physics (drag + gravity), drawn with a fading tail */
+    for (const b of SHELLS) {
+      const rise = (t - b.t) / FUSE;
+      if (!b.big && rise > 0 && rise < 1) for (let s = 0; s < 12; s++) {
+        const p = rise - s * .035; if (p <= 0) break; const e = 1 - (1 - p) * (1 - p), y = mix(76, b.y, e), x = b.x + Math.sin(p * 9 + b.sway) * 1.1 * (1 - p), k = 1.5 * Math.pow(.74, s);
+        splat(S, 3, x, y, k, k * .72, k * .38);
+      }
+      const a = t - b.boom, life = b.color.life; if (a <= 0 || a > life) continue;
+      const fade = Math.pow(1 - a / life, 1.35), K = 1.75, hot = 1 - smooth(.02, .2, a), age = smooth(.35, .9, a / life), ca = b.color.a, cb = b.color.b;
+      const cr = mix(mix(ca[0], cb[0], age), 1.5, hot), cg = mix(mix(ca[1], cb[1], age), 1.4, hot), cz = mix(mix(ca[2], cb[2], age), 1.2, hot);
+      const long = life > 2.5, tail = long ? 12 : 8, n = b.vx.length;
+      for (let s = 0; s < tail; s++) {
+        const q = a - s * (long ? .042 : .03); if (q <= 0) break; const e = (1 - Math.exp(-K * q)) / K, gy = b.color.g * (q - e) / K * 2, w = fade * Math.pow(long ? .84 : .74, s) * mix(.5, 1.25, smooth(.04, .5, a)), sz = (.86 - s * (long ? .035 : .055)) * mix(1, .72, a / life);
+        for (let i = 0; i < n; i++) { const tw = a > life * .5 ? .35 + 1.1 * (Math.sin(t * 31 + i * 7.7) > .1) : 1, z = w * tw; const sx = b.x + b.vx[i] * e, sy = b.y + b.vy[i] * e + gy; if (s < 3) splat(S, 3, sx, sy, cr * z * .22, cg * z * .22, cz * z * .22); spark(sx, sy, sz, cr * z, cg * z, cz * z); }
+      }
+    }
+
+    const aurora = smooth(24.3, 27, t) * .11, lit = new Float32Array(10);
+    for (const w of WAKES) { const a = t - w.t; if (a > 0) lit[WAKE_ORDER[10 - w.n]] = smooth(0, .18, a) * (1 + 2.4 * Math.exp(-a * 5)) * (.93 + .07 * Math.sin(t * 7 + w.n * 3)); }
+    for (let i = 0; i < N; i++) {
+      const vis = R > 900 ? 1 : clamp((R - dist[i]) / soft); if (vis <= 0) continue;
+      const c = i % COLS, r = i / COLS | 0, o = i * 3, m = mat[i], j = jit[i]; let x = base[o] * j, y = base[o + 1] * j, z = base[o + 2] * j;
+      if (m === SKY) {
+        const k = mask ? mask[i] * formed : 0, q = 1 - .62 * k; x *= q; y *= q; z *= q;
+        for (const L of lights) if (L.r > 1) { const dx = (c - L.x) / L.r, dy = (r - L.y) / L.r, f = L.i * .1 * Math.exp(-dx * dx - dy * dy) * (1 - .7 * k); x += L.c[0] * f; y += L.c[1] * f; z += L.c[2] * f; }
+        if (aurora > 0) { const v = Math.sin(c * .085 + t * .35 + Math.sin(r * .06 + t * .25) * 1.4), h = (r - 20 - 9 * Math.sin(c * .055 + t * .2)) / 17, f = v > 0 ? v * v * v * Math.exp(-h * h) * aurora * (1 - .8 * k) : 0, g = clamp(r / 46); x += f * mix(.1, .75, g); y += f * mix(1, .25, g); z += f * mix(.62, 1, g); }
+        const d = 1 - .93 * k, s0 = S[o], s1 = S[o + 1], s2 = S[o + 2]; x += s0 / (1 + s0 * .22) * d; y += s1 / (1 + s1 * .22) * d; z += s2 / (1 + s2 * .22) * d;
+      } else if (m === WIN) { const w = lit[home[i]]; x += 1.5 * w; y += .78 * w; z += .22 * w; }
+      else {
+        const a = alb[i] * .42, l = c * 3; x += colLight[l] * a; y += colLight[l + 1] * a; z += colLight[l + 2] * a;
+        if (pool[i] > .02 && m === SNOW) { const w = lit[poolOf[i]] * pool[i] * .42; x += w; y += w * .52; z += w * .16; }
+      }
+      const q = i * 4; G[q] = x * vis; G[q + 1] = y * vis; G[q + 2] = z * vis;
+    }
+    const calm = smooth(tType - .3, tType + .2, t), quiet = y => y > 44 && y < 64 ? 1 - .9 * calm : 1;
+    for (const s of STARS) { const k = mask ? mask[s.i] * formed : 0, v = R > 900 ? 1 : clamp((R - dist[s.i]) / soft), b = s.b * Math.pow(.5 + .5 * Math.sin(t * s.s + s.p), 2) * v * (1 - k) * quiet(s.i / COLS | 0); add(s.i, b * mix(.75, 1, s.w), b * .86, b * mix(1, .74, s.w)); }
+
+    /* rings of light travel across the panel on every beat */
+    const wave = (t0, x, y, speed, amp, w, col, decay) => { const a = t - t0; if (a < 0 || a > 2) return; const r = a * speed, g = amp * Math.exp(-a * decay); if (g < .004) return;
+      for (let i = 0; i < N; i++) { const d = (Math.hypot(i % COLS + .5 - x, (i / COLS | 0) + .5 - y) - r) / w; if (d > -2.4 && d < 2.4) { const f = g * Math.exp(-d * d); add(i, col[0] * f, col[1] * f, col[2] * f); } } };
+    for (const f of FLIGHTS) if (f.ev.t < tBoom) wave(f.ev.t, 45, 34.5, 78, .2, 2.6, f.ev.paint.avg, 2.4);
+    wave(tBoom, 45, 34.5, 92, 1.1, 3, [1, .62, .22], 2); wave(tBoom + .14, 45, 34.5, 72, .6, 2.4, [1, .16, .45], 2);
+    const tw = FLIGHTS[FLIGHTS.length - 2]; wave(tw.done - .1, 45, 32, 80, .35, 3, [.7, .6, 1], 2.2);
+    if (flash > .01) { const f = flash * .075; for (let i = 0; i < N; i++) add(i, f, f * .88, f * .7); }
+
+    /* countdown dial: ten segments, one burns away each second */
+    let ring = null; for (const r of RINGS) if (t >= r.t) ring = r;
+    if (ring && t < tBoom) {
+      const p = t - ring.t, edge = ring.f - .1 * p, grow = smooth(0, .5, t - RINGS[0].t), col = FLIGHTS[RINGS.indexOf(ring)].ev.paint.avg;
+      for (const c of RING) { const gap = Math.abs(((c.a * 10) % 1) - .5) > .455 ? .1 : 1, on = c.a < edge * grow, head = Math.exp(-Math.pow((c.a - edge) / .012, 2)), k = c.w * (on ? .62 * gap : .035), h = c.w * head * 2.2; add(c.i, col[0] * k + h, col[1] * k + h * .85, col[2] * k + h * .65); }
+    }
+
+    /* snow */
+    const sf = smooth(tSpread + 1, tSpread + 2.6, t);
+    if (sf > 0) for (const f of FLAKES) { const y = (f.y + t * f.v) % 110 - 6, x = (f.x + t * 1.4 + Math.sin(t * f.s + f.p) * 2.2) % 100 - 5; if (R > 900 || Math.hypot(x - DX, y - DY) < R) { const q = (clamp(y | 0, 0, ROWS - 1)) * COLS + clamp(x | 0, 0, COLS - 1); flake(x, y, f.b * sf * quiet(y) * (1 - .85 * (mask ? mask[q] * formed : 0))); } }
+    for (const c of CHIMNEYS) { const a = t - c.t; if (a > 0) for (let j = 0; j < 9; j++) { const p = ((t * .22 + j / 9) % 1), k = .075 * Math.sin(Math.PI * p) * smooth(0, 2, a); splat(G, 4, c.x + p * p * 7 + Math.sin(t * .8 + j * 2 + p * 5) * .9, c.y - p * 13, k, k * .95, k * 1.1); } }
+
+    if (rim > 0 && R > 0) for (let i = 0; i < N; i++) { const d = (dist[i] - R) / 2.3; if (d > -2.5 && d < 2.5) { const f = rim * Math.exp(-d * d), w = clamp(R / 70); add(i, f * 1.2, f * mix(.35, .75, w), f * mix(.14, .8, w)); } }
+  }
+
+  /* the swarm that carries the light out, and back in again */
+  const swarm = (k, n) => { const Q = swarm.q; for (let i = 0; i < n; i++) { const s = Q[i], lim = k > 0 ? R * s.f : R * (.98 + s.f * .04); if (k > 0 ? lim >= s.d || lim < 1 : lim >= s.d) continue;
+    const u = lim / s.d, a = s.a + s.w * (k > 0 ? 1 - u : -(1 - u) * 1.7), big = 1 + s.z * 1.8 * Math.sin(Math.PI * clamp(u)), e = .62 / (big * big) * (k > 0 ? 1 : .9) * (.5 + .5 * clamp(lim / 34));
+    for (let g = 0; g < 3; g++) { const rr = lim - g * (k > 0 ? 1.5 : -1.5), aa = a - g * .018 * s.w; if (rr > 0) pt(DX + Math.cos(aa) * rr, DY + Math.sin(aa) * rr, big * (1 - g * .2), s.z * .2, s.c[0] * e * Math.pow(.4, g), s.c[1] * e * Math.pow(.4, g), s.c[2] * e * Math.pow(.4, g)); } } };
+  if (!swarm.q) swarm.q = SWARM;
+  if (t >= tSpread && t < tSpread + 1.9) swarm(1, SWARM.length);
+  if (t >= tCollapse && t < tCollapse + 1.6) swarm(-1, 900);
+
+  /* dots in formation, or on their way to the next one */
+  if (F && R > -50) {
+    const blownAway = t >= tBoom && F.ev.t < tBoom;
+    if (!blownAway) {
+      paintShape(F.ev, t); if (F.prev && !F.fromBlast && t < F.done) paintShape(F.prev.ev, t);
+      const to = F.ev.shape.cells, tc = F.ev.shape.rgb, from = F.first ? null : F.prev.ev.shape.cells, fc = F.first ? null : F.prev.ev.shape.rgb;
+      for (let i = 0; i < F.M; i++) {
+        const bi = F.b[i], B = to[bi], q = t - F.t0 - F.d[i], p = q / F.l[i], r1 = tc[bi * 3], g1 = tc[bi * 3 + 1], b1 = tc[bi * 3 + 2];
+        if (p >= 1) { const vis = R > 900 ? 1 : clamp((R - dist[B.i]) / soft), k = (1 + 1.3 * Math.exp(-(q - F.l[i]) * 8)) * vis; if (vis > 0) put(B.i, r1 * k, g1 * k, b1 * k); continue; }
+        let ax, ay, r0, g0, b0, az = 0; const ai = F.a[i];
+        if (F.fromBlast) { blastPos(i, t, bp); ax = bp[0]; ay = bp[1]; az = Math.max(0, bp[2]) * .05; const c = RB[BLAST.h[i]]; r0 = c[0]; g0 = c[1]; b0 = c[2]; }
+        else if (F.first) { ax = DX; ay = DY; r0 = dc[0]; g0 = dc[1]; b0 = dc[2]; }
+        else { const A = from[ai]; ax = A.c + .5; ay = A.r + .5; r0 = fc[ai * 3]; g0 = fc[ai * 3 + 1]; b0 = fc[ai * 3 + 2]; if (p <= 0) { put(A.i, r0, g0, b0); continue; } }
+        if (F.first && p <= 0) continue;
+        const bx = B.c + .5, by = B.r + .5, dx = bx - ax, dy = by - ay, len = Math.hypot(dx, dy) + 1e-3, wt = mix(F.fromBlast ? 1 : F.wa, F.wb, clamp(p));
+        for (let g = 0; g < 4; g++) {
+          const pp = clamp(p - g * .045); if (g && pp <= 0) break;
+          const e = F.fromBlast ? pp * pp * (3 - 2 * pp) : 1 - Math.pow(1 - pp, 2.6), arc = Math.sin(Math.PI * e), off = F.bend[i] * arc * Math.min(1, len / 22);
+          const x = ax + dx * e - dy / len * off, y = ay + dy * e + dx / len * off, size = 1 + F.z[i] * 2.4 * arc + az * (1 - e), k = (F.fromBlast ? .5 + .5 * e : 1 + .5 * arc) * wt * Math.pow(.42, g) / Math.pow(size, 1.5);
+          pt(x, y, size * (1 - g * .12), (size - 1) * .1, mix(r0, r1, e) * k, mix(g0, g1, e) * k, mix(b0, b1, e) * k);
+        }
+      }
+    } else {
+      const a = t - tBoom, hot = Math.exp(-a * 5);
+      for (let i = 0; i < BLAST.n; i++) for (let g = 0; g < 4; g++) {
+        blastPos(i, Math.max(tBoom, t - g * .018), bp); const size = 1 + Math.max(0, bp[2]) * .05, c = RB[BLAST.h[i]], k = (.5 + 1.6 * hot) * Math.pow(.42, g) / Math.pow(size, 1.5);
+        pt(bp[0], bp[1], size * (1 - g * .1), (size - 1) * .1, (c[0] + hot * 1.5) * k, (c[1] + hot * 1.2) * k, (c[2] + hot * .8) * k);
+      }
+    }
+  }
+
+  /* typewriter lines */
+  if (t >= tType && R > -50) {
+    let k = (t - tType) / .05;
+    TYPED.forEach((row, q) => { row.forEach((ch, j) => { const a = k - j; if (a < 0) return; const w = 1 + 2.5 * Math.exp(-a * .35), s = .86 + .14 * Math.sin(t * 3 + j * .5); for (const i of ch.cells) { const v = R > 900 ? 1 : clamp((R - dist[i]) / soft); put(i, .40 * w * s * v, .62 * w * s * v, .95 * w * s * v); } });
+      if (k >= 0 && k < row.length + 3) { const j = Math.min(row.length - 1, Math.floor(k)), ch = row[j]; for (let r = 0; r < 7; r++) put((ch.y + r) * COLS + clamp(ch.x + ch.w + 1, 0, COLS - 1), 1.6, .65, .3); }
+      k -= row.length + 4; });
+  }
+
+  /* the one dot */
+  let on = 0;
+  if (attract) on = .55 + .45 * Math.sin(t * 2.6);
+  else if (t >= D.t && t < FLIGHTS[0].t0 + .25) on = smooth(0, .1, t - D.t) * (1 + 1.6 * Math.exp(-(t - D.t) * 4)) * (1 + .16 * Math.sin((t - D.t) * 6)) * (1 - smooth(FLIGHTS[0].t0, FLIGHTS[0].t0 + .25, t));
+  else if (t > tCollapse + .9) on = smooth(tCollapse + .9, tCollapse + 1.6, t) * (1 + 2.4 * Math.exp(-Math.pow((t - tCollapse - 1.62) * 5, 2))) * (1 + .1 * Math.sin(t * 6)) * (1 - smooth(T - .45, T - .12, t));
+  if (on > .002) {
+    pt(DX, DY, 2.1, .02, dc[0] * 2.3 * on, dc[1] * 2.3 * on, dc[2] * 2.3 * on);
+    for (let r = -9; r <= 9; r++) for (let c = -9; c <= 9; c++) { const d = Math.hypot(c, r); if (d < 9.5) { const f = on * .2 * Math.exp(-d * d / 15); add((D.y + r) * COLS + D.x + c, dc[0] * f, dc[1] * f, dc[2] * f); } }
+  }
+  if (attract) { const b = .30 + .2 * Math.sin(t * 2.6); for (const ch of PROMPT) for (const i of ch.cells) put(i, b * .8, b * .9, b * 1.15); }
+
+  let n = 0; for (let i = 0; i < N; i++) { const o = i * 4; if (G[o] + G[o + 1] + G[o + 2] > .012) n++; }
+  return attract || R < -50 ? (on > .05 ? 1 : 0) : n;
+}
+const SWARM = (() => { const R = prng(9), q = []; for (let i = 0; i < 1900; i++) { const c = R() * COLS | 0, r = R() * ROWS | 0, x = c + .5 - DX, y = r + .5 - DY; q.push({ d: Math.hypot(x, y) + .01, a: Math.atan2(y, x), f: 1 + R() * .22, w: .5 + R() * .7, z: Math.pow(R(), 5), c: R() < .5 ? [1, .42, .18] : R() < .5 ? [1, .8, .55] : [.6, .6, 1] }); } return q; })();
+
+/* ═════════════════════════════ WebGL: LED panel, flying dots, bloom ══ */
+const led = $('led'), gl = led.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'high-performance' });
+if (!gl) $('nogl').style.display = 'grid';
+const hdr = gl && gl.getExtension('EXT_color_buffer_float');
+const VS = `#version 300 es
+out vec2 uv; void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv=p; gl_Position=vec4(p*2.-1.,0,1); }`;
+const LENS = `float lens(float d){ return .50+1.05*exp(-d*d*15.); }`;
+const prog = (vs, fs) => { const p = gl.createProgram(); for (const [k, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(k); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); } gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name; u[n] = gl.getUniformLocation(p, n); } return { p, u }; };
+let PANEL, POINTS, DOWN, UP, FINAL, gridTex, vaoE, vaoP, vbo, scene, chain = [], pitch = 6, W = 0, H = 0;
+if (gl) {
+  PANEL = prog(VS, `#version 300 es
+  precision highp float; in vec2 uv; out vec4 o; uniform sampler2D cells; uniform float px; ${LENS}
+  void main(){
+    vec2 g=vec2(uv.x,1.-uv.y)*vec2(${COLS}.,${ROWS}.); ivec2 c=ivec2(g); vec2 f=fract(g)-.5; float d=length(f), aa=.75/px;
+    vec3 col=texelFetch(cells,c,0).rgb;
+    float disc=1.-smoothstep(.405-aa,.405+aa,d);
+    float spec=exp(-dot(f-vec2(-.13,-.15),f-vec2(-.13,-.15))*70.);
+    vec3 bulb=vec3(.0016,.0020,.0040)+vec3(.0038,.0046,.0072)*spec;
+    vec3 body=vec3(.0002,.0003,.0008);
+    o=vec4(body+disc*(bulb+col*lens(d))+col*.055*exp(-d*d*4.),1);
+  }`);
+  POINTS = prog(`#version 300 es
+  layout(location=0) in vec4 a; layout(location=1) in vec3 c; uniform float px; out vec3 v; out float s; out float aa;
+  void main(){ v=c; s=a.w; aa=.75/(px*a.z); gl_Position=vec4(a.x/${COLS}.*2.-1.,1.-a.y/${ROWS}.*2.,0,1); gl_PointSize=max(1.,a.z*px*1.9); }`, `#version 300 es
+  precision highp float; in vec3 v; in float s; in float aa; out vec4 o; ${LENS}
+  void main(){ float d=length(gl_PointCoord-.5)*1.9; float e=aa+s; float k=1.-smoothstep(.405-e,.405+e,d); o=vec4(v*k*mix(lens(d),.8,clamp(s*3.,0.,1.)),1); }`);
+  DOWN = prog(VS, `#version 300 es
+  precision highp float; in vec2 uv; out vec4 o; uniform sampler2D t; uniform vec2 h; uniform float knee;
+  void main(){ vec3 c=texture(t,uv).rgb*4.+texture(t,uv-h).rgb+texture(t,uv+h).rgb+texture(t,uv+vec2(h.x,-h.y)).rgb+texture(t,uv+vec2(-h.x,h.y)).rgb; c/=8.;
+    if(knee>0.){ float l=max(c.r,max(c.g,c.b)); c*=l/(l+knee); } o=vec4(c,1); }`);
+  UP = prog(VS, `#version 300 es
+  precision highp float; in vec2 uv; out vec4 o; uniform sampler2D t; uniform vec2 h; uniform float w;
+  void main(){ vec3 c=texture(t,uv+vec2(-h.x*2.,0)).rgb+texture(t,uv+vec2(h.x*2.,0)).rgb+texture(t,uv+vec2(0,h.y*2.)).rgb+texture(t,uv+vec2(0,-h.y*2.)).rgb
+    +2.*(texture(t,uv+h).rgb+texture(t,uv-h).rgb+texture(t,uv+vec2(h.x,-h.y)).rgb+texture(t,uv+vec2(-h.x,h.y)).rgb); o=vec4(c/12.*w,1); }`);
+  FINAL = prog(VS, `#version 300 es
+  precision highp float; in vec2 uv; out vec4 o; uniform sampler2D t,b; uniform float seed;
+  float n(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+seed)*43758.5453); }
+  void main(){ vec3 c=texture(t,uv).rgb+texture(b,uv).rgb*.8; vec2 q=uv-.5; c*=1.-.42*dot(q,q)*1.6;
+    c=1.-exp(-c*1.5); c=pow(c,vec3(1./2.2)); c=max(vec3(0),mix(vec3(dot(c,vec3(.3,.59,.11))),c,1.16)); c+=(n(gl_FragCoord.xy)-.5)/255.*1.5; o=vec4(c,1); }`);
+  gridTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, gridTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, COLS, ROWS, 0, gl.RGBA, gl.FLOAT, null);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+  vaoE = gl.createVertexArray(); vaoP = gl.createVertexArray(); vbo = gl.createBuffer(); gl.bindVertexArray(vaoP); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, P.byteLength, gl.DYNAMIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 28, 0); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16);
+}
+function target(w, h) {
+  const tex = gl.createTexture(), fb = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, tex);
+  hdr ? gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null) : gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.LINEAR);
+  for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); return { tex, fb, w, h };
+}
+function paint(seed) {
+  if (!gl || !scene) return;
+  const full = (p, dst, blend) => { gl.useProgram(p.p); gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fb : null); gl.viewport(0, 0, dst ? dst.w : led.width, dst ? dst.h : led.height); blend ? gl.enable(gl.BLEND) : gl.disable(gl.BLEND); gl.bindVertexArray(vaoE); };
+  const bind = (unit, tex) => { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); };
+  gl.blendFunc(gl.ONE, gl.ONE);
+  bind(0, gridTex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, COLS, ROWS, gl.RGBA, gl.FLOAT, G);
+  full(PANEL, scene); gl.uniform1i(PANEL.u.cells, 0); gl.uniform1f(PANEL.u.px, pitch); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (pn) { full(POINTS, scene, true); gl.uniform1f(POINTS.u.px, pitch); gl.bindVertexArray(vaoP); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferSubData(gl.ARRAY_BUFFER, 0, P, 0, pn * 7); gl.drawArrays(gl.POINTS, 0, pn); }
+  let src = scene;
+  chain.forEach((d, i) => { full(DOWN, d); bind(0, src.tex); gl.uniform1i(DOWN.u.t, 0); gl.uniform2f(DOWN.u.h, .5 / d.w, .5 / d.h); gl.uniform1f(DOWN.u.knee, i ? 0 : .5); gl.drawArrays(gl.TRIANGLES, 0, 3); src = d; });
+  for (let i = chain.length - 1; i > 0; i--) { const d = chain[i - 1]; full(UP, d, true); bind(0, chain[i].tex); gl.uniform1i(UP.u.t, 0); gl.uniform2f(UP.u.h, .5 / chain[i].w, .5 / chain[i].h); gl.uniform1f(UP.u.w, .78); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  full(FINAL, null); bind(0, scene.tex); bind(1, chain[0].tex); gl.uniform1i(FINAL.u.t, 0); gl.uniform1i(FINAL.u.b, 1); gl.uniform1f(FINAL.u.seed, seed % 7); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ═════════════════════════════ layout ═══════════════════════════════ */
+let U = .5, rowsVisible = 14, panelRows = 64;
+function layout() {
+  const dpr = window.devicePixelRatio || 1, root = document.documentElement, w = Math.round(root.clientWidth * dpr), h = Math.round(root.clientHeight * dpr);
+  /* dot pitch snaps to half device pixels, so the dots never show moiré */
+  const p = Math.max(2, Math.floor(Math.min(w / COLS, h / 160) * 2) / 2);
+  W = COLS * p; H = ROWS * p; panelRows = Math.min(h / p - ROWS, 92); const total = H + panelRows * p;
+  U = W / dpr / 1080; document.documentElement.style.setProperty('--u', U + 'px');
+  const st = $('stage').style; st.width = W / dpr + 'px'; st.height = total / dpr + 'px'; st.left = Math.floor((w - W) / 2) / dpr + 'px'; st.top = Math.floor((h - total) / 2) / dpr + 'px';
+  led.style.width = W / dpr + 'px'; led.style.height = H / dpr + 'px'; $('code').style.top = H / dpr + 'px';
+  rowsVisible = Math.floor((panelRows * 12 - 71 - 30) / 42);
+  if (!gl) return;
+  led.width = W; led.height = H; const ss = p < 7.5 ? 2 : 1; pitch = p * ss;
+  for (const d of [scene, ...chain]) if (d) { gl.deleteTexture(d.tex); gl.deleteFramebuffer(d.fb); }
+  scene = target(W * ss, H * ss); chain = []; let a = W * ss, b = H * ss; for (let i = 0; i < 6; i++) { a = Math.max(2, a >> 1); b = Math.max(2, b >> 1); chain.push(target(a, b)); }
+}
+
+/* ═════════════════════════════ code panel ═══════════════════════════ */
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+function tint(src) {
+  return src.replace(/(\/\/.*)|("[^"]*")|\b(const|let|for|of)\b|\b(\d+(?:\.\d+)?)\b|([A-Za-z_]\w*)(?=\()|([A-Za-z_]\w*)|([^\sA-Za-z0-9_"]+)/g, (m, c, s, k, n, f, id, p) =>
+    c ? `<span class="c">${esc(m)}</span>` : s ? (/^"#/.test(m) ? `<span style="color:${m.slice(1, -1)}">${m}</span>` : `<span class="s">${esc(m)}</span>`) : k ? `<span class="k">${m}</span>` : n ? `<span class="n">${m}</span>` : f ? `<span class="f">${m}</span>` : p ? `<span class="p">${esc(m)}</span>` : m);
+}
+const box = $('lines'), caret = document.createElement('div'); caret.id = 'caret';
+for (const l of LINES) { const d = document.createElement('div'); d.className = 'ln'; d.innerHTML = `<span class="no">${l.n + 1}</span><span class="tx">${tint(l.src)}</span><span class="hint"></span>`; box.append(d); l.el = d; l.tx = d.children[1]; l.hintEl = d.children[2]; l.shown = -1; l.h = 0; l.hint = ''; }
+let scroll = 0, litEl = document.querySelector('#head .lit em'), bar = document.querySelector('#seek b'), pulseEl = $('pulse'), lastLit = '';
+function codePanel(t, dt, lit, attract) {
+  let cur = 0, newest = -1, pulse = 0;
+  for (const l of LINES) { if (!attract && t >= l.ts && l.src) cur = l.n; for (let k = l.runs.length - 1; k >= 0; k--) if (!attract && l.runs[k].t <= t) { l.now = l.runs[k]; if (l.now.t > newest) newest = l.now.t; break; } else l.now = null; if (!l.runs.length || attract) l.now = null; }
+  for (const l of LINES) {
+    const len = l.src.length, n = attract ? 0 : t >= l.te ? len : t <= l.ts ? 0 : Math.ceil(len * (t - l.ts) / (l.te - l.ts));
+    if (n !== l.shown) { l.tx.style.width = n + 'ch'; l.shown = n; }
+    const on = n > 0 || (!l.src && t >= l.ts && !attract); if (on !== l.on) l.el.classList.toggle('on', l.on = on);
+    let h = 0, hint = ''; if (l.now) { const a = t - l.now.t; h = Math.max(Math.exp(-a * 2.6), l.now.t === newest ? .34 : 0); if (l.now.t === newest || a < 1) hint = l.now.hint || ''; pulse = Math.max(pulse, Math.exp(-a * 6)); }
+    if (Math.abs(h - l.h) > .004 || (h === 0) !== (l.h === 0)) { l.el.style.setProperty('--h', h.toFixed(3)); l.h = h; }
+    if (hint !== l.hint) { l.hintEl.textContent = hint; l.hintEl.style.opacity = hint ? .9 : 0; l.hint = hint; }
+  }
+  const c = LINES[cur]; if (caret.parentNode !== c.el) c.el.append(caret);
+  if (attract) { c.el.classList.add('on'); c.on = true; c.shown = -1; } $('intro').hidden = !attract;
+  caret.style.transform = `translateX(${Math.max(0, attract ? 0 : c.shown)}ch)`; caret.style.opacity = !attract && t < c.te ? 1 : (performance.now() % 1000 < 550 ? 1 : 0);
+  const goal = Math.max(0, cur - (rowsVisible - 2)); scroll = dt > .5 ? goal : scroll + (goal - scroll) * (1 - Math.exp(-dt * 9));
+  box.style.transform = `translateY(${(-scroll * 42 * U).toFixed(2)}px)`; bar.style.transform = `scaleX(${attract ? 0 : t / T})`; pulseEl.style.opacity = (pulse * .55).toFixed(3);
+  const s = lit.toLocaleString('en-US'); if (s !== lastLit) litEl.textContent = lastLit = s;
+}
+
+/* ambient glow behind the stage */
+const am = $('ambient').getContext('2d'), ai = am.createImageData(18, 20);
+function ambient() { for (let y = 0; y < 20; y++) for (let x = 0; x < 18; x++) { let r = 0, g = 0, b = 0; for (let j = 0; j < 4; j++) for (let k = 0; k < 5; k++) { const o = ((Math.min(95, y * 4.8 + j) | 0) * COLS + x * 5 + k) * 4; r += G[o]; g += G[o + 1]; b += G[o + 2]; } const q = (y * 18 + x) * 4, e = v => 255 * Math.pow(1 - Math.exp(-v / 20), 1 / 2.2); ai.data[q] = e(r); ai.data[q + 1] = e(g); ai.data[q + 2] = e(b); ai.data[q + 3] = 255; } am.putImageData(ai, 0, 0); }
+
+/* ═════════════════════════════ sound, synthesised from the same score ═ */
+const SR = 44100, mtof = m => 440 * Math.pow(2, (m - 69) / 12);
+async function renderTrack(build, peak) {
+  const c = new OfflineAudioContext(2, Math.round(T * SR), SR), out = c.createGain(), comp = c.createDynamicsCompressor(), verb = c.createConvolver(), wet = c.createGain();
+  const R = prng(3), ir = c.createBuffer(2, SR * 2.8, SR); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < d.length; i++) { const k = i / d.length; lp += ((R() * 2 - 1) - lp) * mix(.7, .12, k); d[i] = lp * Math.pow(1 - k, 2.8); } }
+  const noise = c.createBuffer(1, SR * 3, SR), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = R() * 2 - 1;
+  verb.buffer = ir; wet.gain.value = .55; comp.threshold.value = -16; comp.ratio.value = 3.5; verb.connect(wet).connect(comp); out.connect(comp); comp.connect(c.destination);
+  const pan = p => { const n = c.createStereoPanner(); n.pan.value = clamp(p, -1, 1); return n; };
+  const buses = {}, tasks = [];
+  const io = { c, R, noise, at(t, f) { tasks.push([Math.max(0, t), f]); },
+    send(node, dry, rev, p = 0) { p = Math.round(clamp(p, -1, 1) * 4) / 4; const id = [dry, rev, p].join(); let q = buses[id];
+      if (!q) { q = buses[id] = pan(p); const d = c.createGain(), w = c.createGain(); d.gain.value = dry; w.gain.value = rev; q.connect(d).connect(out); q.connect(w).connect(verb); } node.connect(q); },
+    env(t, a, d, g) { const n = c.createGain(); n.gain.setValueAtTime(.0001, Math.max(0, t)); n.gain.exponentialRampToValueAtTime(g, t + a); n.gain.exponentialRampToValueAtTime(.0001, t + a + d); return n; },
+    osc(type, f, t, d, to) { const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d); o.start(t); o.stop(t + d + .05); return o; },
+    hiss(t, d, type, f0, f1, q) { const s = c.createBufferSource(); s.buffer = noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + d); s.connect(f); s.start(t, R() * 2); s.stop(t + d + .05); return f; },
+    bell(t, f, g, d, p = 0, rev = .5) { io.at(t, () => [[1, 1, 1], [2, .34, .6], [2.76, .2, .4], [5.4, .07, .2]].forEach(([m, k, l]) => { const e = io.env(t, .004, d * l, g * k); io.osc('sine', f * m, t, d * l + .05).connect(e); io.send(e, .8, rev, p); })); } };
+  build(io);
+  /* create each note just before it sounds; building them all up front is ten times slower */
+  const slots = {}; for (const [t, f] of tasks) (slots[c.suspend ? Math.floor(t) : 0] ||= []).push(f);
+  for (const k in slots) { const run = () => slots[k].forEach(f => f()); if (+k === 0) run(); else c.suspend(+k - .02).then(() => { run(); c.resume(); }); }
+  const buf = await c.startRendering(); let m = 0;
+  for (let ch = 0; ch < 2; ch++) for (const v of buf.getChannelData(ch)) m = Math.max(m, Math.abs(v));
+  for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch), f = SR * .03; for (let i = 0; i < d.length; i++) d[i] *= peak / (m || 1) * Math.min(1, i / f, (d.length - i) / (SR * .25)); }
+  return buf;
+}
+function effects(io) {
+  const { R } = io, whoosh = (t, d, a, b, g) => io.at(t, () => { const e = io.env(t, d * .55, d * .6, g); io.hiss(t, d * 1.2, 'bandpass', a, b, 1.1).connect(e); io.send(e, .7, .4); });
+  const boom = (t, g, p) => {
+    io.at(t, () => { const e = io.env(t, .004, .55, g); io.osc('sine', 120, t, .55, 34).connect(e); io.send(e, 1, .25, p * .5);
+    const n = io.env(t, .003, .8, g * .55); io.hiss(t, .85, 'lowpass', 1600, 120, .4).connect(n); io.send(n, .8, .8, p); });
+    for (let i = 0; i < 26; i++) { const q = t + .22 + R() * 1.1; io.at(q, () => { const k = io.env(q, .001, .018 + R() * .02, g * .13 * R()); io.hiss(q, .05, 'highpass', 3800, 5200, .6).connect(k); io.send(k, .8, .35, p + R() * .8 - .4); }); }
+  };
+  const BEEP = { 10: 71, 9: 74, 8: 74, 7: 79, 6: 79, 5: 83, 4: 81, 3: 85, 2: 88, 1: 93 };
+  for (const e of score.ev) {
+    if (e.k === 'dot') io.bell(e.t, mtof(86), .32, 2.2, 0, .9);
+    if (e.k === 'spread') { whoosh(e.t, 1.9, 220, 5200, .3); for (let i = 0; i < 26; i++) io.bell(e.t + .15 + i * .068, mtof([62, 66, 69, 74, 78, 81, 86, 90][(i * 3) % 8] + (i > 14 ? 12 : 0)), .045, .9, R() * 1.6 - .8, .8); }
+    if (e.k === 'beep') { const u = (10 - e.n) / 9; io.bell(e.t, mtof(BEEP[e.n]), .3 + u * .12, 1, 0, .5); io.at(e.t, () => { const k = io.env(e.t, .003, .28, .5 + u * .4); io.osc('sine', 130, e.t, .28, 42).connect(k); io.send(k, 1, .1); }); }
+    if (e.k === 'fly' && e.t < tBoom) whoosh(Math.max(0, e.t - .1), .4, 1800, 700, .07);
+    if (e.k === 'fly' && e.t >= tBoom) whoosh(e.t, 1.1, 500, 3800, .13);
+    if (e.k === 'explode') { whoosh(e.t - .9, .95, 300, 6000, .22); boom(e.t, 1.5, 0); boom(e.t + .09, .7, -.5); boom(e.t + .17, .7, .5); [62, 69, 74, 78, 81, 86, 90].forEach((m, i) => io.bell(e.t + i * .018, mtof(m), .17, 3, i / 3.5 - 1, .8)); }
+    if (e.k === 'burst') { const p = (e.x - 45) / 50; io.at(e.t, () => { const v = io.env(e.t, .08, FUSE - .1, .035); io.osc('sine', 620, e.t, FUSE, 1750).connect(v); io.send(v, .6, .5, p); }); boom(e.boom, e.t > tType ? .42 : .72, p); }
+    if (e.k === 'type') { let t = e.t; for (const row of e.rows) { for (const ch of row) { if (ch !== ' ') io.bell(t, mtof(98 + (ch.charCodeAt(0) % 3) * 2), .028, .09, R() - .5, .25); t += .05; } t += .2; } }
+    if (e.k === 'collapse') { whoosh(e.t, 1.6, 4800, 180, .26); io.bell(e.t + 1.6, mtof(74), .3, 1.6, 0, .9); io.bell(e.t + 1.6, mtof(50), .25, 1.4, 0, .5); }
+  }
+}
+/* original tune, written for this piece: D major, one bar every two seconds, midnight on a downbeat */
+function tune(io) {
+  const C = { D: [50, 57, 62, 66, 69], Dg: [50, 55, 62, 66, 71], Bm: [47, 54, 62, 66, 71], G: [43, 55, 59, 62, 69], Em: [40, 55, 59, 62, 67], As: [45, 57, 62, 64, 69], A: [45, 57, 61, 64, 69], Ac: [49, 57, 61, 64, 69], B7: [47, 57, 62, 66, 69], Df: [42, 57, 62, 66, 69] };
+  const bars = ['D', 'D', 'Dg', 'Bm', 'G', 'Em', 'As', 'A', 'D', 'Ac', 'B7', 'G', 'Df', 'G', 'As', 'G', 'D'];
+  const key = (t, m, g, d, p = 0) => { if (t < T - .05) io.at(t, () => { const f = mtof(m), lp = io.c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(9000, f * 7), t); lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.6), t + d); const e = io.env(t, .006, d, g); io.osc('triangle', f, t, d).connect(lp); const h = io.env(t, .004, d * .45, .3); io.osc('sine', f * 2.001, t, d * .45).connect(h); h.connect(lp); lp.connect(e); io.send(e, .8, .5, p); }); };
+  bars.forEach((name, b) => {
+    const t = b * 2, ch = C[name], lvl = b < 3 ? .35 : b < 8 ? .45 + (b - 3) * .1 : b < 15 ? 1 : .5;
+    io.at(t, () => { for (const m of ch.slice(1)) for (const det of [-6, 6]) { const o = io.osc('sawtooth', mtof(m), t, 2.5); o.detune.value = det; const f = io.c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(260 + lvl * 380, t); f.frequency.linearRampToValueAtTime(320 + lvl * 620, t + 1.2); const e = io.c.createGain(); e.gain.setValueAtTime(.0001, t); e.gain.linearRampToValueAtTime(.034 * lvl, t + .55); e.gain.setValueAtTime(.034 * lvl, t + 1.8); e.gain.linearRampToValueAtTime(.0001, t + 2.5); o.connect(f).connect(e); io.send(e, .7, .6, det / 12); } });
+    if (b >= 3 && b < 16) io.at(t, () => { const e = io.env(t, .02, 1.9, .2 * lvl); io.osc('triangle', mtof(ch[0]), t, 1.95).connect(e); io.send(e, 1, .05); });
+    const step = b < 3 ? .5 : b < 15 ? .25 : .5, pat = [1, 2, 3, 4, 3, 2, 4, 3];
+    if (b < 16) for (let i = 0; i * step < 2; i++) key(t + i * step + (i % 2) * .008, ch[pat[i % 8]] + (b >= 8 && i % 4 === 3 ? 12 : 0), (.075 + (i % 4 === 0) * .03) * (.5 + lvl * .6), 1.1, (i % 3 - 1) * .35);
+  });
+  const mel = [[16, 78, 1.5], [17.5 - .75, 76, .5], [17, 74, 1], [17.5, 69, 1], [18, 76, 2], [19, 73, 1], [19.5, 76, 1], [20, 74, 1.5], [20.75, 76, .5], [21, 78, 1], [21.5, 81, 1], [22, 83, 2], [23, 81, 1], [23.5, 79, 1], [24, 81, 1.5], [24.75, 78, .5], [25, 74, 2], [26, 71, 1], [26.5, 74, 1], [27, 79, 1], [27.5, 78, 1], [28, 76, 3], [29.5, 74, .5], [29.75, 76, .5], [30, 74, 1.5], [30.75, 71, .5], [31, 69, 2], [32.6, 74, 3]];
+  for (const [t, m, l] of mel) { key(t, m, .2, .7 + l * .7, .08); key(t, m - 12, .06, .6 + l * .5, -.12); }
+}
+let ctx = null, sfxBuf = null, bgmBuf = null, nodes = [], master = null, song = null, muted = false;
+const ready = Promise.all([renderTrack(effects, .82), renderTrack(tune, .5)]).then(([a, b]) => { sfxBuf = a; bgmBuf = b; if (clock.playing) startSound(); }).catch(e => console.warn('sound disabled:', e));
+function stopSound() { for (const n of nodes) try { n.stop(); } catch (e) {} nodes = []; if (song) song.pause(); }
+function startSound() {
+  stopSound(); if (!ctx) return;
+  const go = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(master); s.start(0, clock.time() % T); nodes.push(s); };
+  if (sfxBuf) go(sfxBuf); if (song) { song.muted = muted; song.play().catch(() => {}); } else if (bgmBuf) go(bgmBuf);
+}
+async function findSong() {
+  for (const f of BGM_FILES) { const a = new Audio(); a.preload = 'auto'; a.src = f; const ok = await new Promise(r => { a.oncanplay = () => r(true); a.onerror = () => r(false); setTimeout(() => r(false), 5000); }); if (ok) { useSong(a); return; } }
+}
+function useSong(a) { if (song) song.pause(); song = a; a.loop = true; a.volume = BGM_VOLUME; a.currentTime = BGM_START; if (clock.playing) startSound(); }
+
+/* ═════════════════════════════ transport ════════════════════════════ */
+const clock = { playing: false, started: false, t0: 0, off: 0, time() { return this.playing ? this.off + (performance.now() - this.t0) / 1000 : this.off; } };
+function play(from) { if (!ctx) try { ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination); } catch (e) {} if (ctx) ctx.resume(); if (from !== undefined) clock.off = from; clock.t0 = performance.now(); clock.playing = clock.started = true; startSound(); $('bPlay').textContent = '일시정지'; }
+function pause() { clock.off = clock.time() % T; clock.playing = false; stopSound(); $('bPlay').textContent = '재생'; }
+function restart() { if (song) song.currentTime = BGM_START; play(0); }
+function seek(t) { clock.off = ((t % T) + T) % T; clock.t0 = performance.now(); clock.started = true; if (clock.playing) startSound(); }
+const toggle = () => clock.started ? (clock.playing ? pause() : play()) : restart();
+function mute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 1; if (song) song.muted = muted; $('bMute').textContent = muted ? '소리 켜기' : '소리 끄기'; }
+let toastT; const toast = s => { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 3200); };
+function loadFile(f) { if (!f) return; const a = new Audio(URL.createObjectURL(f)); a.oncanplay = () => { a.oncanplay = null; useSong(a); toast(`배경음악: ${f.name}`); }; a.onerror = () => toast('이 파일은 재생할 수 없습니다. MP3, M4A, OGG, WAV 파일을 선택해 주세요.'); }
+
+$('stage').addEventListener('click', e => { if (!e.target.closest('#ui, #seek')) toggle(); });
+$('seek').addEventListener('click', e => { const r = $('seek').getBoundingClientRect(); seek((e.clientX - r.left) / r.width * T); });
+$('bPlay').onclick = toggle; $('bRestart').onclick = restart; $('bMute').onclick = mute; $('bSong').onclick = () => $('file').click();
+$('file').onchange = e => loadFile(e.target.files[0]);
+addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('button') && (e.code === 'Space' || e.code === 'Enter')) return;
+  const k = { Space: toggle, KeyR: restart, KeyM: mute, ArrowLeft: () => seek(clock.time() - 1), ArrowRight: () => seek(clock.time() + 1), KeyF: () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen() }[e.code];
+  if (k) { e.preventDefault(); k(); }
+});
+let uiT; addEventListener('pointermove', () => { $('ui').classList.add('show'); clearTimeout(uiT); uiT = setTimeout(() => $('ui').classList.remove('show'), 1800); });
+addEventListener('resize', () => { layout(); draw(performance.now(), true); });
+
+/* ═════════════════════════════ main loop ════════════════════════════ */
+let last = 0, tick = 0;
+function draw(ms, snap) {
+  const attract = !clock.started, raw = attract ? ms / 1000 : clock.time(), t = attract ? raw : raw % T, dt = snap ? 9 : Math.min(1, (ms - last) / 1000); last = ms;
+  const lit = frame(attract ? raw : t, attract); paint(ms / 1000); codePanel(t, t < .1 && !attract ? 9 : dt, lit, attract); if (tick++ % 5 === 0 || snap) ambient();
+}
+function loop(ms) { draw(ms); requestAnimationFrame(loop); }
+layout(); findSong(); requestAnimationFrame(loop);
+window.show2027 = { seek(t) { clock.playing = false; seek(t); draw(performance.now(), true); }, play, pause, clock, score, LINES, frame, T, stats: () => ({ sfx: !!sfxBuf, bgm: !!bgmBuf, song: !!song, hdr: !!hdr, pts: pn, W, H, pitch }) };
+</script>
+</body>
+</html>
