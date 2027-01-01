@@ -723,28 +723,33 @@ function ambient() { for (let y = 0; y < 20; y++) for (let x = 0; x < 18; x++) {
 
 /* ═════════════════════════════ sound, synthesised from the same score ═ */
 const SR = 44100, mtof = m => 440 * Math.pow(2, (m - 69) / 12);
-async function renderTrack(build, peak) {
-  const c = new OfflineAudioContext(2, Math.round(T * SR), SR), out = c.createGain(), comp = c.createDynamicsCompressor(), verb = c.createConvolver(), wet = c.createGain();
-  const R = prng(3), ir = c.createBuffer(2, SR * 2.8, SR); for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < d.length; i++) { const k = i / d.length; lp += ((R() * 2 - 1) - lp) * mix(.7, .12, k); d[i] = lp * Math.pow(1 - k, 2.8); } }
-  const noise = c.createBuffer(1, SR * 3, SR), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = R() * 2 - 1;
-  verb.buffer = ir; wet.gain.value = .55; comp.threshold.value = -16; comp.ratio.value = 3.5; verb.connect(wet).connect(comp); out.connect(comp); comp.connect(c.destination);
-  const pan = p => { const n = c.createStereoPanner(); n.pan.value = clamp(p, -1, 1); return n; };
-  const buses = {}, tasks = [];
-  const io = { c, R, noise, at(t, f) { tasks.push([Math.max(0, t), f]); },
+/* The score is rendered in short overlapping pieces, first piece first, so sound can start
+   almost at once even on a slow phone. Each piece is scheduled against the show clock. */
+const SEG = 4, TAIL = 4.5;
+const SFX = { id: 'sfx', gain: .7, segs: [] }, TUNE = { id: 'tune', gain: 1.5, segs: [] };
+async function renderTrack(track, build) {
+  const R = prng(3), mk = new OfflineAudioContext(1, 1, SR), ir = mk.createBuffer(2, SR * 2.8, SR);
+  for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let lp = 0; for (let i = 0; i < d.length; i++) { const k = i / d.length; lp += ((R() * 2 - 1) - lp) * mix(.7, .12, k); d[i] = lp * Math.pow(1 - k, 2.8); } }
+  const noise = mk.createBuffer(1, SR * 3, SR), nd = noise.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = R() * 2 - 1;
+  const tasks = []; let c, out, verb, buses;
+  /* notes use show time; io.off shifts them to the start of the piece being rendered */
+  const io = { c: null, off: 0, R, noise, at(t, f) { tasks.push([Math.max(0, t), f]); },
     send(node, dry, rev, p = 0) { p = Math.round(clamp(p, -1, 1) * 4) / 4; const id = [dry, rev, p].join(); let q = buses[id];
-      if (!q) { q = buses[id] = pan(p); const d = c.createGain(), w = c.createGain(); d.gain.value = dry; w.gain.value = rev; q.connect(d).connect(out); q.connect(w).connect(verb); } node.connect(q); },
-    env(t, a, d, g) { const n = c.createGain(); n.gain.setValueAtTime(.0001, Math.max(0, t)); n.gain.exponentialRampToValueAtTime(g, t + a); n.gain.exponentialRampToValueAtTime(.0001, t + a + d); return n; },
-    osc(type, f, t, d, to) { const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d); o.start(t); o.stop(t + d + .05); return o; },
-    hiss(t, d, type, f0, f1, q) { const s = c.createBufferSource(); s.buffer = noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + d); s.connect(f); s.start(t, R() * 2); s.stop(t + d + .05); return f; },
+      if (!q) { q = buses[id] = c.createStereoPanner(); q.pan.value = p; const d = c.createGain(), w = c.createGain(); d.gain.value = dry; w.gain.value = rev; q.connect(d); d.connect(out); q.connect(w); w.connect(verb); } node.connect(q); },
+    env(t, a, d, g) { t = Math.max(0, t - io.off); const n = c.createGain(); n.gain.setValueAtTime(.0001, t); n.gain.exponentialRampToValueAtTime(g, t + a); n.gain.exponentialRampToValueAtTime(.0001, t + a + d); return n; },
+    osc(type, f, t, d, to) { t = Math.max(0, t - io.off); const o = c.createOscillator(); o.type = type; o.frequency.setValueAtTime(f, t); if (to) o.frequency.exponentialRampToValueAtTime(to, t + d); o.start(t); o.stop(t + d + .05); return o; },
+    hiss(t, d, type, f0, f1, q) { t = Math.max(0, t - io.off); const s = c.createBufferSource(); s.buffer = noise; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.Q.value = q; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + d); s.connect(f); s.start(t, R() * 2); s.stop(t + d + .05); return f; },
     bell(t, f, g, d, p = 0, rev = .5) { io.at(t, () => [[1, 1, 1], [2, .34, .6], [2.76, .2, .4], [5.4, .07, .2]].forEach(([m, k, l]) => { const e = io.env(t, .004, d * l, g * k); io.osc('sine', f * m, t, d * l + .05).connect(e); io.send(e, .8, rev, p); })); } };
   build(io);
-  /* create each note just before it sounds; building them all up front is ten times slower */
-  const slots = {}; for (const [t, f] of tasks) (slots[c.suspend ? Math.floor(t) : 0] ||= []).push(f);
-  for (const k in slots) { const run = () => slots[k].forEach(f => f()); if (+k === 0) run(); else c.suspend(+k - .02).then(() => { run(); c.resume(); }); }
-  const buf = await c.startRendering(); let m = 0;
-  for (let ch = 0; ch < 2; ch++) for (const v of buf.getChannelData(ch)) m = Math.max(m, Math.abs(v));
-  for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch), f = SR * .03; for (let i = 0; i < d.length; i++) d[i] *= peak / (m || 1) * Math.min(1, i / f, (d.length - i) / (SR * .25)); }
-  return buf;
+  const slots = new Map(); for (const [t, f] of tasks) { const k = Math.floor(t / SEG); if (!slots.has(k)) slots.set(k, []); slots.get(k).push(f); }
+  for (const k of [...slots.keys()].sort((a, b) => a - b)) {
+    c = io.c = new OfflineAudioContext(2, Math.round((SEG + TAIL) * SR), SR); io.off = k * SEG; buses = {};
+    out = c.createGain(); verb = c.createConvolver(); verb.buffer = ir; const wet = c.createGain(); wet.gain.value = .55; verb.connect(wet); wet.connect(out); out.connect(c.destination);
+    slots.get(k).forEach(f => f());
+    const buf = await c.startRendering(), fade = SR * .4;
+    for (let ch = 0; ch < 2; ch++) { const d = buf.getChannelData(ch); for (let i = 0; i < fade; i++) d[d.length - 1 - i] *= i / fade; }
+    track.segs.push({ t: k * SEG, buf }); schedule();
+  }
 }
 function effects(io) {
   const { R } = io, whoosh = (t, d, a, b, g) => io.at(t, () => { const e = io.env(t, d * .55, d * .6, g); io.hiss(t, d * 1.2, 'bandpass', a, b, 1.1).connect(e); io.send(e, .7, .4); });
@@ -770,10 +775,10 @@ function effects(io) {
 function tune(io) {
   const C = { D: [50, 57, 62, 66, 69], Dg: [50, 55, 62, 66, 71], Bm: [47, 54, 62, 66, 71], G: [43, 55, 59, 62, 69], Em: [40, 55, 59, 62, 67], As: [45, 57, 62, 64, 69], A: [45, 57, 61, 64, 69], Ac: [49, 57, 61, 64, 69], B7: [47, 57, 62, 66, 69], Df: [42, 57, 62, 66, 69] };
   const bars = ['D', 'D', 'Dg', 'Bm', 'G', 'Em', 'As', 'A', 'D', 'Ac', 'B7', 'G', 'Df', 'G', 'As', 'G', 'D'];
-  const key = (t, m, g, d, p = 0) => { if (t < T - .05) io.at(t, () => { const f = mtof(m), lp = io.c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(9000, f * 7), t); lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.6), t + d); const e = io.env(t, .006, d, g); io.osc('triangle', f, t, d).connect(lp); const h = io.env(t, .004, d * .45, .3); io.osc('sine', f * 2.001, t, d * .45).connect(h); h.connect(lp); lp.connect(e); io.send(e, .8, .5, p); }); };
+  const key = (t, m, g, d, p = 0) => { if (t < T - .05) io.at(t, () => { const f = mtof(m), lp = io.c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(9000, f * 7), t - io.off); lp.frequency.exponentialRampToValueAtTime(Math.max(300, f * 1.6), t - io.off + d); const e = io.env(t, .006, d, g); io.osc('triangle', f, t, d).connect(lp); const h = io.env(t, .004, d * .45, .3); io.osc('sine', f * 2.001, t, d * .45).connect(h); h.connect(lp); lp.connect(e); io.send(e, .8, .5, p); }); };
   bars.forEach((name, b) => {
     const t = b * 2, ch = C[name], lvl = b < 3 ? .35 : b < 8 ? .45 + (b - 3) * .1 : b < 15 ? 1 : .5;
-    io.at(t, () => { for (const m of ch.slice(1)) for (const det of [-6, 6]) { const o = io.osc('sawtooth', mtof(m), t, 2.5); o.detune.value = det; const f = io.c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(260 + lvl * 380, t); f.frequency.linearRampToValueAtTime(320 + lvl * 620, t + 1.2); const e = io.c.createGain(); e.gain.setValueAtTime(.0001, t); e.gain.linearRampToValueAtTime(.034 * lvl, t + .55); e.gain.setValueAtTime(.034 * lvl, t + 1.8); e.gain.linearRampToValueAtTime(.0001, t + 2.5); o.connect(f).connect(e); io.send(e, .7, .6, det / 12); } });
+    io.at(t, () => { for (const m of ch.slice(1)) for (const det of [-6, 6]) { const o = io.osc('sawtooth', mtof(m), t, 2.5); o.detune.value = det; const f = io.c.createBiquadFilter(); f.type = 'lowpass'; const q = t - io.off; f.frequency.setValueAtTime(260 + lvl * 380, q); f.frequency.linearRampToValueAtTime(320 + lvl * 620, q + 1.2); const e = io.c.createGain(); e.gain.setValueAtTime(.0001, q); e.gain.linearRampToValueAtTime(.034 * lvl, q + .55); e.gain.setValueAtTime(.034 * lvl, q + 1.8); e.gain.linearRampToValueAtTime(.0001, q + 2.5); o.connect(f).connect(e); io.send(e, .7, .6, det / 12); } });
     if (b >= 3 && b < 16) io.at(t, () => { const e = io.env(t, .02, 1.9, .2 * lvl); io.osc('triangle', mtof(ch[0]), t, 1.95).connect(e); io.send(e, 1, .05); });
     const step = b < 3 ? .5 : b < 15 ? .25 : .5, pat = [1, 2, 3, 4, 3, 2, 4, 3];
     if (b < 16) for (let i = 0; i * step < 2; i++) key(t + i * step + (i % 2) * .008, ch[pat[i % 8]] + (b >= 8 && i % 4 === 3 ? 12 : 0), (.075 + (i % 4 === 0) * .03) * (.5 + lvl * .6), 1.1, (i % 3 - 1) * .35);
@@ -781,14 +786,44 @@ function tune(io) {
   const mel = [[16, 78, 1.5], [17.5 - .75, 76, .5], [17, 74, 1], [17.5, 69, 1], [18, 76, 2], [19, 73, 1], [19.5, 76, 1], [20, 74, 1.5], [20.75, 76, .5], [21, 78, 1], [21.5, 81, 1], [22, 83, 2], [23, 81, 1], [23.5, 79, 1], [24, 81, 1.5], [24.75, 78, .5], [25, 74, 2], [26, 71, 1], [26.5, 74, 1], [27, 79, 1], [27.5, 78, 1], [28, 76, 3], [29.5, 74, .5], [29.75, 76, .5], [30, 74, 1.5], [30.75, 71, .5], [31, 69, 2], [32.6, 74, 3]];
   for (const [t, m, l] of mel) { key(t, m, .2, .7 + l * .7, .08); key(t, m - 12, .06, .6 + l * .5, -.12); }
 }
-let ctx = null, sfxBuf = null, bgmBuf = null, nodes = [], master = null, song = null, muted = false;
-const ready = Promise.all([renderTrack(effects, .82), renderTrack(tune, .5)]).then(([a, b]) => { sfxBuf = a; bgmBuf = b; if (clock.playing) startSound(); }).catch(e => console.warn('sound disabled:', e));
-function stopSound() { for (const n of nodes) try { n.stop(); } catch (e) {} nodes = []; if (song) song.pause(); }
-function startSound() {
-  stopSound(); if (!ctx) return;
-  const go = (buf) => { const s = ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.connect(master); s.start(0, clock.time() % T); nodes.push(s); };
-  if (sfxBuf) go(sfxBuf); if (song) { song.muted = muted; song.play().catch(() => {}); } else if (bgmBuf) go(bgmBuf);
+let ctx = null, master = null, song = null, muted = false, soundError = null;
+const live = new Map();   /* pieces already handed to the audio clock */
+const ready = Promise.all([renderTrack(SFX, effects), renderTrack(TUNE, tune)]).catch(e => { soundError = e; console.warn('sound disabled:', e); });
+function trackInput(c, track, dest) { const k = c.createDynamicsCompressor(), g = c.createGain(); k.threshold.value = -16; k.ratio.value = 3.5; g.gain.value = track.gain; k.connect(g); g.connect(dest); return k; }
+function schedule() {
+  if (!ctx || ctx.state !== 'running' || !clock.playing) return;
+  const now = clock.time(), lap = Math.floor(now / T);
+  for (const track of song ? [SFX] : [SFX, TUNE]) for (const s of track.segs) for (let n = Math.max(0, lap - 1); n <= lap + 1; n++) {
+    const start = s.t + n * T, late = now - start, id = track.id + ':' + s.t + ':' + n;
+    if (late > s.buf.duration - .05 || late < -3 || live.has(id)) continue;
+    const src = ctx.createBufferSource(); src.buffer = s.buf; src.connect(track.input); src.onended = () => { if (live.get(id) === src) live.set(id, null); };
+    src.start(ctx.currentTime + Math.max(0, -late), Math.max(0, late)); live.set(id, src);
+  }
 }
+setInterval(schedule, 500);
+function stopSound() { for (const n of live.values()) if (n) try { n.stop(); } catch (e) {} live.clear(); if (song) song.pause(); }
+function startSound() { stopSound(); if (song) { song.muted = muted; song.play().catch(() => {}); } schedule(); }
+
+/* Phones: iOS silences Web Audio in silent mode unless the page is a "playback" page, and
+   browsers suspend audio after calls, app switches or a missed gesture. Wake it on every touch. */
+const IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let hush = null;
+function openSound() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+  if (!ctx) try {
+    ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination);
+    for (const k of [SFX, TUNE]) k.input = trackInput(ctx, k, master);
+    ctx.onstatechange = () => { if (ctx.state === 'running' && clock.playing) startSound(); };
+  } catch (e) { soundError = e; }
+  if (ctx && ctx.state !== 'running') ctx.resume().catch(() => {});
+  if (IOS && !hush) { const n = 8000, b = new DataView(new ArrayBuffer(44 + n)), w = (o, s) => [...s].forEach((ch, i) => b.setUint8(o + i, ch.charCodeAt(0)));
+    w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, 8000, true); b.setUint32(28, 8000, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true);
+    for (let i = 44; i < 44 + n; i++) b.setUint8(i, 128); hush = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))); hush.loop = true; }
+  if (hush && clock.playing && hush.paused) hush.play().catch(() => {});
+}
+const blocked = () => clock.playing && (!ctx || ctx.state !== 'running');
+for (const k of ['touchend', 'pointerup', 'keydown']) addEventListener(k, () => { if (blocked()) openSound(); }, true);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && clock.playing) openSound(); });
 async function findSong() {
   for (const f of BGM_FILES) { const a = new Audio(); a.preload = 'auto'; a.src = f; const ok = await new Promise(r => { a.oncanplay = () => r(true); a.onerror = () => r(false); setTimeout(() => r(false), 5000); }); if (ok) { useSong(a); return; } }
 }
@@ -796,8 +831,12 @@ function useSong(a) { if (song) song.pause(); song = a; a.loop = true; a.volume 
 
 /* ═════════════════════════════ transport ════════════════════════════ */
 const clock = { playing: false, started: false, t0: 0, off: 0, time() { return this.playing ? this.off + (performance.now() - this.t0) / 1000 : this.off; } };
-function play(from) { if (!ctx) try { ctx = new (window.AudioContext || window.webkitAudioContext)(); master = ctx.createGain(); master.gain.value = muted ? 0 : 1; master.connect(ctx.destination); } catch (e) {} if (ctx) ctx.resume(); if (from !== undefined) clock.off = from; clock.t0 = performance.now(); clock.playing = clock.started = true; startSound(); $('bPlay').textContent = '일시정지'; }
-function pause() { clock.off = clock.time() % T; clock.playing = false; stopSound(); $('bPlay').textContent = '재생'; }
+let warnT;
+function play(from) {
+  if (from !== undefined) clock.off = from; clock.t0 = performance.now(); clock.playing = clock.started = true; openSound(); startSound(); $('bPlay').textContent = '일시정지';
+  clearTimeout(warnT); warnT = setTimeout(() => { if (soundError) toast('이 브라우저에서는 소리를 만들 수 없습니다. Chrome이나 Safari에서 열어 주세요.'); else if (blocked()) toast('브라우저가 소리를 막았습니다. 화면을 한 번 더 눌러 주세요.'); }, 1500);
+}
+function pause() { clock.off = clock.time() % T; clock.playing = false; stopSound(); if (hush) hush.pause(); $('bPlay').textContent = '재생'; }
 function restart() { if (song) song.currentTime = BGM_START; play(0); }
 function seek(t) { clock.off = ((t % T) + T) % T; clock.t0 = performance.now(); clock.started = true; if (clock.playing) startSound(); }
 const toggle = () => clock.started ? (clock.playing ? pause() : play()) : restart();
@@ -805,7 +844,9 @@ function mute() { muted = !muted; if (master) master.gain.value = muted ? 0 : 1;
 let toastT; const toast = s => { $('toast').textContent = s; $('toast').classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => $('toast').classList.remove('show'), 3200); };
 function loadFile(f) { if (!f) return; const a = new Audio(URL.createObjectURL(f)); a.oncanplay = () => { a.oncanplay = null; useSong(a); toast(`배경음악: ${f.name}`); }; a.onerror = () => toast('이 파일은 재생할 수 없습니다. MP3, M4A, OGG, WAV 파일을 선택해 주세요.'); }
 
-$('stage').addEventListener('click', e => { if (!e.target.closest('#ui, #seek')) toggle(); });
+/* a tap while sound is blocked turns the sound on instead of pausing */
+let wasBlocked = false; addEventListener('pointerdown', () => { wasBlocked = blocked(); }, true);
+$('stage').addEventListener('click', e => { if (e.target.closest('#ui, #seek')) return; if (wasBlocked) { openSound(); return; } toggle(); });
 $('seek').addEventListener('click', e => { const r = $('seek').getBoundingClientRect(); seek((e.clientX - r.left) / r.width * T); });
 $('bPlay').onclick = toggle; $('bRestart').onclick = restart; $('bMute').onclick = mute; $('bSong').onclick = () => $('file').click();
 $('file').onchange = e => loadFile(e.target.files[0]);
@@ -826,7 +867,7 @@ function draw(ms, snap) {
 }
 function loop(ms) { draw(ms); requestAnimationFrame(loop); }
 layout(); findSong(); requestAnimationFrame(loop);
-window.show2027 = { seek(t) { clock.playing = false; seek(t); draw(performance.now(), true); }, play, pause, clock, score, LINES, frame, T, stats: () => ({ sfx: !!sfxBuf, bgm: !!bgmBuf, song: !!song, hdr: !!hdr, pts: pn, W, H, pitch }) };
+window.show2027 = { seek(t) { clock.playing = false; seek(t); draw(performance.now(), true); }, play, pause, clock, score, LINES, frame, T, stats: () => ({ sfx: SFX.segs.length, bgm: TUNE.segs.length, audio: ctx && ctx.state, song: !!song, hdr: !!hdr, pts: pn, W, H, pitch }) };
 </script>
 </body>
 </html>
